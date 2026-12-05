@@ -8,9 +8,7 @@
     "description": "Use it as a combat skill when wielding melee weapons, whether primitive or complex.",
     "ownedLevel": -1,
     "score": "str",
-    "skillDice": "2d6",
-    "secondary": false,
-    "slug": "stab"
+    "secondary": false
   },
   "_stats": {
     "systemId": "wwn",

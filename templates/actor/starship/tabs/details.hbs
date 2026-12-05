@@ -132,9 +132,8 @@
 
     <div class="wwn-form-panel">
       <div class="wwn-section-header">{{localize "WWN.category.description"}}</div>
-      <div class="wwn-sheet-editor">
-        {{editor enrichedDescription target="system.description" button=true editable=editable async=true}}
-      </div>
+      {{> wwnSheetEditor name="system.description" value=source.system.description
+        documentUuid=actor.uuid enriched=enrichedDescription}}
     </div>
   </div>
 </section>

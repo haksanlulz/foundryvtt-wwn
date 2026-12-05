@@ -2,6 +2,7 @@
 <section class="tab {{tab.cssClass}}" data-group="{{tab.group}}" data-tab="{{tab.id}}">
   <div class="wwn-attributes-body">
     <div class="wwn-attributes-grid">
+      <div class="wwn-form-stack">
       <div class="wwn-form-panel">
         <div class="wwn-section-header">{{localize "WWN.Attack"}}</div>
         <div class="wwn-form-panel-fields">
@@ -32,7 +33,14 @@
           <div class="form-group">
             <label title="{{localize 'WWN.skill'}}">{{localize "WWN.skill"}}</label>
             <div class="form-fields">
-              <input name="system.skill" type="text" placeholder="Skill" value="{{system.skill}}" />
+              <input name="system.skillFallback" type="text" placeholder="Skill" value="{{system.skillFallback}}"
+                data-dtype="String" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label>{{localize "WWN.items.AtkBonus"}}</label>
+            <div class="form-fields">
+              <input type="text" name="system.bonus" value="{{system.bonus}}" data-dtype="String" />
             </div>
           </div>
           <div class="form-group">
@@ -45,15 +53,15 @@
             </div>
           </div>
           <div class="form-group">
-            <label>{{localize "WWN.items.AtkBonus"}}</label>
-            <div class="form-fields">
-              <input type="text" name="system.bonus" value="{{system.bonus}}" data-dtype="String" />
-            </div>
-          </div>
-          <div class="form-group">
             <label title="{{localize 'WWN.items.TechLevelHint'}}">{{localize "WWN.items.TechLevel"}}</label>
             <div class="form-fields">
               <input type="number" name="system.tl" value="{{system.tl}}" data-dtype="Number" min="0" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label title="{{localize 'WWN.items.FirearmHint'}}">{{localize "WWN.items.Firearm"}}</label>
+            <div class="form-fields">
+              <input type="checkbox" name="system.firearm" {{checked system.firearm}} data-dtype="Boolean" />
             </div>
           </div>
           {{#if system.missile}}
@@ -70,7 +78,9 @@
           {{/if}}
         </div>
       </div>
+      </div>
 
+      <div class="wwn-form-stack">
       <div class="wwn-form-panel">
         <div class="wwn-section-header">{{localize "WWN.items.Damage"}}</div>
         <div class="wwn-form-panel-fields">
@@ -86,8 +96,19 @@
               <input type="number" name="system.shock.damage" value="{{system.shock.damage}}" data-dtype="Number"
                 placeholder="{{localize 'WWN.items.Damage'}}" title="{{localize 'WWN.items.ShockDamage'}}" />
               /
-              <input type="number" name="system.shock.ac" value="{{system.shock.ac}}" data-dtype="String"
+              {{#if system.shock.anyAc}}
+              <em class="wwn-shock-any-ac" title="{{localize 'WWN.items.ShockAnyAcHint'}}">{{localize
+                "WWN.items.ShockAnyAcValue"}}</em>
+              {{else}}
+              <input type="number" name="system.shock.ac" value="{{system.shock.ac}}" data-dtype="Number"
                 placeholder="{{localize 'WWN.items.ArmorAC'}}" title="{{localize 'WWN.items.ShockAC'}}" />
+              {{/if}}
+            </div>
+          </div>
+          <div class="form-group">
+            <label title="{{localize 'WWN.items.ShockAnyAcHint'}}">{{localize "WWN.items.ShockAnyAc"}}</label>
+            <div class="form-fields">
+              <input type="checkbox" name="system.shock.anyAc" {{checked system.shock.anyAc}} data-dtype="Boolean" />
             </div>
           </div>
           {{#if useTrauma}}
@@ -102,13 +123,6 @@
             </div>
           </div>
           {{/if}}
-          <div class="form-group">
-            <label title="{{localize 'WWN.items.SkillDamageLong'}}">{{localize "WWN.items.SkillDamageShort"}}</label>
-            <div class="form-fields">
-              <input type="checkbox" name="system.skillDamage" {{checked system.skillDamage}} data-dtype="Boolean"
-                title="{{localize 'WWN.items.SkillDamageLong'}}" />
-            </div>
-          </div>
           <div class="form-group">
             <label title="{{localize 'WWN.items.BurstLong'}}">{{localize "WWN.items.BurstShort"}}</label>
             <div class="form-fields">
@@ -151,11 +165,12 @@
             <label>{{localize "WWN.items.WeightlessLabel"}}</label>
             <div class="form-fields">
               <select name="system.weightless">
-                {{selectOptions config.weightless selected=system.weightless}}
+                {{selectOptions config.weightlessOptions selected=system.weightless localize=true}}
               </select>
             </div>
           </div>
         </div>
+      </div>
       </div>
     </div>
   </div>

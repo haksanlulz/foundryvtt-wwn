@@ -32,7 +32,7 @@ export async function refreshSkillSetCache({ notify = false } = {}) {
   const next = emptyCache();
   for (const i of docs) {
     if (i.type !== "skill") continue;
-    const slug = i.system?.slug || i.name.slugify({ strict: true }).replace(/-/g, "");
+    const slug = skillSlugOf(i);
     if (!slug) continue;
     next.allSlugs.push(slug);
     next.labels[slug] = i.name;
@@ -86,6 +86,52 @@ export async function loadSkillSetDocuments({ notify = true } = {}) {
     return [];
   }
   return pack.getDocuments();
+}
+
+/**
+ * Formula / pack key from the skill's current name (`@sunblade`, bonus-skill lists).
+ * @param {{ type?: string, name?: string }} item
+ * @returns {string}
+ */
+export function skillSlugOf(item) {
+  const name = String(item?.name ?? "").trim();
+  if (!name) return "";
+  if (typeof name.slugify === "function") {
+    return name.slugify({ strict: true }).replace(/-/g, "");
+  }
+  return name.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * Clone pack skill data for embedding on an actor (new id, no folder).
+ * @param {Iterable<{ type?: string, toObject?: Function }>} docs
+ * @param {string} slug
+ * @returns {object|null}
+ */
+export function skillCreateDataFromPackDocs(docs, slug) {
+  const normalized = String(slug ?? "").trim().toLowerCase();
+  if (!normalized) return null;
+  const doc = [...docs].find((i) => i?.type === "skill" && skillSlugOf(i) === normalized);
+  if (!doc) return null;
+  const data = typeof doc.toObject === "function"
+    ? doc.toObject()
+    : foundry.utils.deepClone(doc);
+  delete data._id;
+  delete data.folder;
+  delete data._key;
+  delete data._stats;
+  return data;
+}
+
+/**
+ * @param {string} slug
+ * @param {object} [options]
+ * @param {boolean} [options.notify=false]
+ * @returns {Promise<object|null>}
+ */
+export async function getSkillCreateDataBySlug(slug, { notify = false } = {}) {
+  const docs = await loadSkillSetDocuments({ notify });
+  return skillCreateDataFromPackDocs(docs, slug);
 }
 
 /**

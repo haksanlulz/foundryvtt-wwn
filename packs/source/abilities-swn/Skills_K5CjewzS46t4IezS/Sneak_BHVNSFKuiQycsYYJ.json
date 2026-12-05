@@ -8,9 +8,7 @@
     "description": "Move without drawing notice. Roll it for stealth, disguise, infiltration, manual legerdemain, pickpocketing, and the defeat of security measures.",
     "ownedLevel": -1,
     "score": "dex",
-    "skillDice": "2d6",
-    "secondary": false,
-    "slug": "sneak"
+    "secondary": false
   },
   "_stats": {
     "systemId": "wwn",

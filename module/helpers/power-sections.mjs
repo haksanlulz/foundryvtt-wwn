@@ -5,7 +5,9 @@ import {
   getPowerSheetVisibility,
   resolveCommitmentOptions,
   usesSharedPool,
-  hasActiveCommitment,
+  hasActiveToggle,
+  canToggleActive,
+  usesInstalledField,
 } from "../config/power-subtypes.mjs";
 import { WWN } from "../config/index.mjs";
 import { isPc } from "./actor-types.mjs";
@@ -73,14 +75,14 @@ export function buildPowerSectionColumns(subType, powers) {
     showLevel: !!showUnion.level,
     showSource: !!showUnion.source,
     showPrepared: subType === "spell",
-    showInstalled: subType === "cyberware",
+    showInstalled: usesInstalledField(subType),
     showCommitment: powers.some(
       (p) => resolveCommitmentOptions(p.system.subType, p.system).some((o) => o.cost > 0)
     ),
     showPoolCommitted: powers.some((p) => usesSharedPool(p.system.subType, p.system)),
     showUses: powers.some((p) => (p.system.internalResource?.max ?? 0) > 0),
     showStatus: powers.some(
-      (p) => p.system.isActive || hasActiveCommitment(p.system.subType, p.system)
+      (p) => p.system.isActive || hasActiveToggle(p.system.subType, p.system)
     ),
     showDamage: powers.some((p) => !!p.system.damageRoll),
   };
@@ -100,7 +102,7 @@ export function annotatePowerRows(powers) {
       img: item.img,
       type: item.type,
       system: item.system,
-      canActivatePower: hasActiveCommitment(subType, item.system) && !item.system.isActive,
+      canActivatePower: canToggleActive(subType, item.system) && !item.system.isActive,
       canDeactivatePower: !!item.system.isActive,
       tabShowLevel: getPowerSheetVisibility(subType, item.system).show.level,
     };
@@ -204,7 +206,7 @@ export function preparePowersTabContext(data, actor, { isSectionCollapsed } = {}
   data.resourcePools = actor.system.resourcePools ?? [];
   data.resourcePoolColumns = layoutResourcePoolColumns(data.resourcePools);
   data.hasSpellPowers = powers.some((p) => p.system.subType === "spell");
-  // WWN PC document type is "pc"
+  // Canonical PC type is "character" (alias "pc"); use isPc()
   data.showPreparedCounter = isPc(actor) && data.hasSpellPowers;
   // Monsters omit empty Class/Edge and Foci chrome; PCs always show create affordances.
   data.showClassEdgesSection = isPc(actor) || data.classEdges.length > 0;

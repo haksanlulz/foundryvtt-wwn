@@ -10,6 +10,7 @@ import { deriveResourcePools } from "../../derivations/resource-pools.mjs";
 import { applyInstalledPermanentStrain } from "../../derivations/strain-max.mjs";
 import { deriveAttackBonus } from "../../derivations/attack-bonus.mjs";
 import { derivePreparedMax } from "../../derivations/prepared-spells.mjs";
+import { skillSlugOf } from "../../helpers/skill-set.mjs";
 
 const fields = foundry.data.fields;
 
@@ -93,32 +94,79 @@ export default class WwnPc extends WwnActorBase {
   }
 
   /**
-   * Fill newly required details fields so pre-2.0 world PCs can load.
+   * Heal pre-2.0 legacy shapes (bare-number renown) so old-world PCs load.
+   *
+   * `source` here can be a PARTIAL update diff (e.g. Deal XP's
+   * `{"system.details.xp.value": n}`, or any other narrow `actor.update`
+   * call), not just a full document load -- this runs on every document
+   * load AND on every update. Never default/inject a key that is simply
+   * ABSENT from the payload: `source.details ??= {}` would manufacture a
+   * details object out of thin air even for an update touching a totally
+   * unrelated field (e.g. an ability score), and unconditionally defaulting
+   * an absent renown/morale would then stamp that default into the diff,
+   * silently overwriting the real persisted value on merge. A genuinely
+   * missing field on a full document load is already covered by the
+   * schema's own `initial` (renown: 0, morale: 7) -- only heal a key that
+   * is PRESENT but malformed. Same hazard already fixed once for
+   * combat.abMod (see transforms.mjs migrateCharacter `!isWwn` branch,
+   * which converts a stray residual into a visible "Migrated: Attack
+   * Bonus" Active Effect instead of zeroing it here).
    * @override
    */
   static migrateData(source) {
     source = super.migrateData(source);
     if (!source || typeof source !== "object") return source;
-    source.details ??= {};
-    if (source.details.morale === undefined || source.details.morale === null) {
-      source.details.morale = 7;
-    }
-    if (source.details.renown === undefined || source.details.renown === null) {
-      source.details.renown = { value: 0 };
-    } else if (typeof source.details.renown === "number") {
-      source.details.renown = { value: source.details.renown };
-    } else if (typeof source.details.renown === "object" && source.details.renown.value === undefined) {
-      source.details.renown.value = 0;
+    const d = source.details;
+    if (d && typeof d === "object") {
+      if (d.morale === null) d.morale = 7;
+      if (typeof d.renown === "number") {
+        d.renown = { value: d.renown };
+      } else if (d.renown === null) {
+        d.renown = { value: 0 };
+      } else if (d.renown && typeof d.renown === "object" && d.renown.value === undefined) {
+        d.renown.value = 0;
+      }
     }
     return source;
   }
 
   prepareBaseData() {
     super.prepareBaseData();
-    // AE-only targets
+    const src = this.parent?._source?.system ?? {};
+    // abilities.*.baseMod is a pure AE target (see ae-targets.mjs
+    // "system.abilities.<key>.baseMod", e.g. the "Developed [Attribute]"
+    // focus and the legacy "Migrated: WWN Tweaks" effect both grant it via
+    // AE, never by writing the schema field directly). No sheet input ever
+    // edits it, and even the ancient full-schema migration only ever wrote
+    // literal 0 or a proper Active Effect here — never a direct number.
+    // Zero it unconditionally so stray/residual persisted data can't leak
+    // into ability mods, same fix as combat.abMod above.
+    for (const key of Object.keys(this.abilities ?? {})) {
+      this.abilities[key].baseMod = 0;
+    }
+    // hitDice.perLevelMod is NOT the same shape as abMod/baseMod: it has a
+    // genuinely editable sheet input (details tab) used as a real chargen
+    // choice whenever the character's hit dice are not classEdge-granted
+    // (see the `{{#unless system.hitDice.fromEdges}}` input in
+    // details.hbs, and the "do not treat as sheet-editable when classEdges
+    // own... " comment in derivations/hit-dice.mjs). It is also a
+    // registered AE target, but AEs add on top of this restored value
+    // rather than replacing it, and deriveHitDice() overrides it entirely
+    // once classEdge hdGrant applies. Persisted source must be honored here
+    // — do not zero it.
+    this.hitDice.perLevelMod = Number(src.hitDice?.perLevelMod) || 0;
     this.hitDice.staticMod = 0;
     this.hitDice.fromEdges = false;
     this.skills.floor = -1;
+    // abMod is a pure AE target (see ae-targets.mjs "system.combat.abMod"),
+    // not a manually-set or migration-preserved value: nothing in the sheet
+    // UI ever writes to it, and the only supported way to grant a flat
+    // attack-bonus adjustment is a "phase: initial" Active Effect targeting
+    // this key. Zero it unconditionally here (never trust persisted source)
+    // so stale/garbage residue from old migrations can never leak into the
+    // live attack bonus; a real AE still applies its own add/override value
+    // on top of this baseline immediately afterward, same as allAttack et al.
+    this.combat.abMod = 0;
     this.combat.abBase = 0;
     this.combat.ab = 0;
   }
@@ -174,15 +222,11 @@ export default class WwnPc extends WwnActorBase {
 
   #computeTreasure() {
     let total = 0;
-    let personal = 0;
     for (const item of this.parent.items) {
       if (item.type !== "item" || !item.system.treasure) continue;
-      const value = (item.system.quantity ?? 1) * (item.system.price ?? 0);
-      total += value;
-      if (item.system.personal) personal += value;
+      total += (item.system.quantity ?? 1) * (item.system.price ?? 0);
     }
     this.treasure = total;
-    this.personalTreasure = personal;
 
     // Total wealth in base-currency units
     let wealth = 0;
@@ -214,13 +258,13 @@ export default class WwnPc extends WwnActorBase {
     data.groupInit = this.combat.initiative.group.value;
     data.groupInitiativeRoll = this.combat.initiative.group.roll;
 
-    // Owned skill levels by slug (@exert, @know, ...); missing skill = -1
+    // Owned skill levels by name (@exert, @know, ...); missing skill = -1
     const cachedSlugs = CONFIG.WWN.skillSetCache?.allSlugs ?? [];
     for (const slug of cachedSlugs) {
       data[slug] = -1;
     }
     for (const skill of this.parent.items.filter((i) => i.type === "skill")) {
-      const slug = skill.system.slug || skill.name.slugify({ strict: true }).replace(/-/g, "");
+      const slug = skillSlugOf(skill);
       data[slug] = skill.system.ownedLevel ?? -1;
     }
 

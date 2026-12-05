@@ -10,7 +10,7 @@ import { WwnDice } from "../../dice/dice.mjs";
 import { refreshPowers } from "../../helpers/power-refresh.mjs";
 import { preparePowersTabContext } from "../../helpers/power-sections.mjs";
 import { reloadWeapon } from "../../helpers/ammo.mjs";
-import { applySubtypeDefaults, POWER_SUBTYPES, hasActiveCommitment } from "../../config/power-subtypes.mjs";
+import { applySubtypeDefaults, POWER_SUBTYPES, canToggleActive } from "../../config/power-subtypes.mjs";
 import { syncPowerTransferEffects } from "../../helpers/power-effects.mjs";
 import { isNpc, isPc } from "../../helpers/actor-types.mjs";
 import { showWwnDialog, confirmButton, cancelButton } from "../../applications/wwn-dialog.mjs";
@@ -34,7 +34,6 @@ export class WwnBaseActorSheet extends composeMixins(ActorItemActionsMixin)(
     window: { resizable: true, contentClasses: ["flex", "flex-col", "min-h-0"] },
     actions: {
       createItem: WwnBaseActorSheet.#onCreateItem,
-      showItem: WwnBaseActorSheet.#onShowItem,
       itemSearch: WwnBaseActorSheet.#onItemSearch,
       effectAction: WwnBaseActorSheet.#onEffectAction,
       rollCheck: WwnBaseActorSheet.#onRollCheck,
@@ -79,7 +78,9 @@ export class WwnBaseActorSheet extends composeMixins(ActorItemActionsMixin)(
     context.separateRangedAC = game.settings.get("wwn", "separateRangedAC");
     context.useTrauma = game.settings.get("wwn", "useTrauma");
     context.showMovement = game.settings.get("wwn", "showMovement");
-    context.favoritesEnabled = isPc(actor);
+    context.showAlignment = game.settings.get("wwn", "showAlignment");
+    context.favoritesEnabled = isPc(actor) || isNpc(actor);
+    context.isNpc = isNpc(actor);
     applyLegacySheetAliases(context.system, { separateRangedAC: context.separateRangedAC });
 
     // Save list from derived data
@@ -127,8 +128,11 @@ export class WwnBaseActorSheet extends composeMixins(ActorItemActionsMixin)(
 
     context.weapons = items.filter((i) => i.type === "weapon");
     context.armors = items.filter((i) => i.type === "armor");
+    context.ammoItems = items.filter((i) => i.type === "ammo");
     context.gear = items.filter((i) => i.type === "item");
-    context.currencies = items.filter((i) => i.type === "currency");
+    context.currencies = items
+      .filter((i) => i.type === "currency")
+      .sort((a, b) => (a.system.multiplier ?? 1) - (b.system.multiplier ?? 1));
     context.skills = items.filter((i) => i.type === "skill").sort((a, b) => a.name.localeCompare(b.name));
     context.backgrounds = items.filter((i) => i.type === "background");
 
@@ -145,7 +149,7 @@ export class WwnBaseActorSheet extends composeMixins(ActorItemActionsMixin)(
         const entry = { id: i.id, name: i.name, img: i.img, type: i.type };
         if (i.type === "power") {
           entry.isActive = i.system.isActive;
-          entry.canActivatePower = hasActiveCommitment(i.system.subType, i.system) && !i.system.isActive;
+          entry.canActivatePower = canToggleActive(i.system.subType, i.system) && !i.system.isActive;
           entry.canDeactivatePower = i.system.isActive;
         }
         if (i.type === "weapon" && isNpc(actor)) {
@@ -159,6 +163,7 @@ export class WwnBaseActorSheet extends composeMixins(ActorItemActionsMixin)(
     const favoritable = [
       ...context.weapons,
       ...context.gear,
+      ...context.ammoItems,
       ...context.armors,
       ...context.skills,
       ...(context.powerSections ?? []).flatMap((s) => s.powers),
@@ -230,8 +235,8 @@ export class WwnBaseActorSheet extends composeMixins(ActorItemActionsMixin)(
     const system = {};
     const subtype = target.dataset.subtype;
     // Inventory section headers pass createSubType as data-subtype for gear
-    // kinds (consumable/treasure/personal). Power create uses the same attr
-    // for real power subtypes — only apply as system.subType for powers.
+    // kinds (consumable/treasure). Power create uses the same attr for real
+    // power subtypes — only apply as system.subType for powers.
     if (type === "power") {
       system.subType = subtype || (await WwnBaseActorSheet.#pickPowerSubType());
       if (!system.subType) return;
@@ -242,9 +247,6 @@ export class WwnBaseActorSheet extends composeMixins(ActorItemActionsMixin)(
         system.charges = { value: 0, max: 1 };
       } else if (kind === "treasure" || "treasure" in target.dataset) {
         system.treasure = true;
-      } else if (kind === "personal" || "personal" in target.dataset) {
-        system.treasure = true;
-        system.personal = true;
       }
     } else if (subtype) {
       system.subType = subtype;
@@ -270,96 +272,6 @@ export class WwnBaseActorSheet extends composeMixins(ActorItemActionsMixin)(
     });
     if (!result || result === "cancel") return null;
     return result.subType ?? null;
-  }
-
-  /** Toggle an in-row description drawer; Shift+click posts a chat card. */
-  static async #onShowItem(event, target) {
-    const item = this._getItem(target);
-    if (!item) return;
-    if (event.shiftKey) return item.show();
-
-    const entry = target.closest(".item-entry");
-    if (!entry) return item.show();
-    const row = entry.querySelector(":scope > .item");
-
-    const existing = entry.querySelector(":scope > .item-summary");
-    if (existing) {
-      row?.classList.remove("expanded");
-      await WwnBaseActorSheet.#slideUpRemove(existing);
-      return;
-    }
-
-    const list = entry.closest(".item-list");
-    const others = list
-      ? [...list.querySelectorAll(":scope > .item-entry > .item-summary")]
-      : [];
-    await Promise.all(
-      others.map((el) => {
-        el.closest(".item-entry")?.querySelector(":scope > .item")?.classList.remove("expanded");
-        return WwnBaseActorSheet.#slideUpRemove(el);
-      })
-    );
-
-    const enriched = await foundry.applications.ux.TextEditor.implementation.enrichHTML(
-      item.system.description ?? "",
-      { async: true, relativeTo: item }
-    );
-    const summary = document.createElement("div");
-    summary.classList.add("item-summary");
-    summary.innerHTML = enriched || `<p><em>${game.i18n.localize("WWN.None")}</em></p>`;
-    row?.classList.add("expanded");
-    await WwnBaseActorSheet.#slideDownAppend(entry, summary);
-  }
-
-  /** Animate an element to height 0 then remove (legacy jQuery slideUp(200)). */
-  static #slideUpRemove(el) {
-    return new Promise((resolve) => {
-      if (!el?.isConnected) return resolve();
-      const finish = () => {
-        el.removeEventListener("transitionend", onEnd);
-        clearTimeout(fallback);
-        el.remove();
-        resolve();
-      };
-      const onEnd = (event) => {
-        if (event.target !== el || event.propertyName !== "height") return;
-        finish();
-      };
-      el.style.overflow = "hidden";
-      el.style.height = `${el.scrollHeight}px`;
-      void el.offsetHeight;
-      el.style.transition = "height 200ms ease";
-      el.style.height = "0px";
-      el.addEventListener("transitionend", onEnd);
-      const fallback = setTimeout(finish, 250);
-    });
-  }
-
-  /** Append then animate from height 0 (legacy jQuery slideDown(200)). */
-  static #slideDownAppend(parent, el) {
-    return new Promise((resolve) => {
-      const finish = () => {
-        el.removeEventListener("transitionend", onEnd);
-        clearTimeout(fallback);
-        el.style.height = "";
-        el.style.overflow = "";
-        el.style.transition = "";
-        resolve();
-      };
-      const onEnd = (event) => {
-        if (event.target !== el || event.propertyName !== "height") return;
-        finish();
-      };
-      el.style.overflow = "hidden";
-      el.style.height = "0px";
-      parent.appendChild(el);
-      const targetHeight = el.scrollHeight;
-      void el.offsetHeight;
-      el.style.transition = "height 200ms ease";
-      el.style.height = `${targetHeight}px`;
-      el.addEventListener("transitionend", onEnd);
-      const fallback = setTimeout(finish, 250);
-    });
   }
 
   /** Search all visible compendiums for items of a type (optionally power subtype) and add one. */
@@ -473,7 +385,7 @@ export class WwnBaseActorSheet extends composeMixins(ActorItemActionsMixin)(
     if (!item || item.type !== "power" || item.system.subType !== "spell") return;
 
     const markingPrepared = !item.system.prepared;
-    if (markingPrepared && this.actor.type === "pc") {
+    if (markingPrepared && isPc(this.actor)) {
       const prepared = this.actor.system.casting?.prepared ?? {};
       if ((prepared.max ?? 0) > 0 && (prepared.value ?? 0) >= prepared.max) {
         return ui.notifications.warn(game.i18n.localize("WWN.Power.PreparedAtMax"));

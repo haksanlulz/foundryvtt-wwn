@@ -5,12 +5,92 @@
  */
 import { mergeWeaponFavorites } from "../helpers/favorites.mjs";
 import { applyFocusBonusSkillSeed, seedFocusAutomationEffects } from "../helpers/focus-automation-seeds.mjs";
+import {
+  developedAttributeFocusName,
+  developedAttributeVariantFromEffects,
+  developedAttributeVariantFromName,
+} from "../helpers/developed-attribute-focus.mjs";
 
 import { remapAssetPath } from "./asset-map.mjs";
 import { normalizeInternalResourceLength } from "../config/power-subtypes.mjs";
-import { mapWeaponAmmoMigration } from "../helpers/ammo.mjs";
+import { mapWeaponAmmoMigration, ammoNameMatches } from "../helpers/ammo.mjs";
 
 const MODE_TO_TYPE = { 0: "custom", 1: "multiply", 2: "add", 3: "downgrade", 4: "upgrade", 5: "override" };
+
+/** Pack / common names that should become type `ammo` (lowercase). */
+export const KNOWN_AMMO_NAMES = new Set([
+  "arrows",
+  "bolts",
+  "hurlant bolts",
+  "type a energy cell",
+  "type b energy cell",
+  "spare magazine",
+]);
+
+/** Pack document ids for known ammo items. */
+export const KNOWN_AMMO_IDS = new Set([
+  "QyEzGefuNXB83shT", // Arrows
+  "zBd4INtbBae9gvJo", // Hurlant Bolts
+  "fKTjqM5pmhNiUb9U", // Bolts
+  "0nGH8QXmniZ9CMfY", // Type A Energy Cell
+  "ZIAiIe6FX7NvEKuq", // Type B Energy Cell
+  "xn7isDbACmpmmJMs", // Spare Magazine
+]);
+
+/** Pack document ids for hurlants / firearms that must get `system.firearm`. */
+export const KNOWN_FIREARM_IDS = new Set([
+  "wdcD13A9Jyz8vQyW", // Hurlant, Great
+  "eoum0sXFmbTP5WCk", // Hurlant, Hand
+  "TxqFhPGpKtp4Ccn8", // Hurlant, Long
+  "juM4B6cuR9fAKbuZ", // Hurlant, Great +1
+  "FYG39orGKw06pQqm", // Hurlant, Great +2
+  "TY1pehIYbrb9wu3L", // Hurlant, Great +3
+  "iEl19VQdFgdFLDwr", // Hurlant, Hand +1
+  "WQUbfR5eJDCAjHyM", // Hurlant, Hand +2
+  "ujpdaoaG46iyiJsU", // Hurlant, Hand +3
+  "7VS7fUb0oPRDZqdo", // Hurlant, Long +1
+  "xUU3hS1qRCcqnapj", // Hurlant, Long +2
+  "ZqdMDwDFwKz6ty4g", // Hurlant, Long +3
+]);
+
+/**
+ * Whether a gear item should become type ammo (by id or known name).
+ * @param {object} item
+ * @returns {boolean}
+ */
+export function isKnownAmmoItem(item) {
+  if (!item || item.type !== "item") return false;
+  const id = item._id ?? item.id ?? "";
+  if (KNOWN_AMMO_IDS.has(id)) return true;
+  const name = String(item.name ?? "").trim().toLowerCase();
+  return KNOWN_AMMO_NAMES.has(name);
+}
+
+/**
+ * Whether a weapon should be flagged as a firearm (pack id, ammoFallback, or name).
+ * @param {object} item
+ * @returns {boolean}
+ */
+export function isKnownFirearmWeapon(item) {
+  if (!item || item.type !== "weapon") return false;
+  const id = item._id ?? item.id ?? "";
+  if (KNOWN_FIREARM_IDS.has(id)) return true;
+  const fb = String(item.system?.ammoFallback ?? "").trim().toLowerCase();
+  if (fb === "hurlant") return true;
+  const name = String(item.name ?? "").trim().toLowerCase();
+  return name.startsWith("hurlant");
+}
+
+/**
+ * Set `firearm: true` on known hurlants / firearms missing the flag.
+ * @param {object} item
+ * @returns {object|null} Partial system patch
+ */
+export function repairWwnWeaponFirearm(item) {
+  if (!isKnownFirearmWeapon(item)) return null;
+  if (item.system?.firearm) return null;
+  return { firearm: true };
+}
 
 /** Legacy `weightless: "never"` → blank (current schema choice). */
 export function normalizeWeightless(value) {
@@ -25,6 +105,52 @@ export function normalizeArmorType(system = {}) {
   if (system.type === "unarmored") return "light";
   if (["light", "medium", "heavy", "shield"].includes(system.type)) return system.type;
   return "light";
+}
+
+/**
+ * Default tech level for armor by class (firearms ignore TL≤2 non-magical).
+ * Medium/heavy are TL3 so firearms do not strip them.
+ * @param {string} type
+ * @returns {number}
+ */
+export function defaultArmorTlForType(type) {
+  const t = normalizeArmorType({ type });
+  if (t === "medium" || t === "heavy") return 3;
+  return 1;
+}
+
+/**
+ * Whether armor should be flagged magical (blocks firearm/TL/AP ignore).
+ * @param {object} item
+ * @returns {boolean}
+ */
+export function armorLooksMagical(item) {
+  if (item?.system?.magical) return true;
+  if (/\+\s*\d/.test(String(item?.name ?? ""))) return true;
+  const sourceId = item?.flags?.core?.sourceId;
+  if (typeof sourceId === "string" && sourceId.includes("magic-items")) return true;
+  return false;
+}
+
+/**
+ * Backfill armor `tl` / `magical` when missing schema defaults would make
+ * firearms ignore plate and magic armor.
+ * @param {object} item
+ * @returns {object|null} Partial system patch
+ */
+export function repairWwnArmorTlMagical(item) {
+  if (!item || item.type !== "armor") return null;
+  const s = item.system ?? {};
+  const patch = {};
+  const armorType = normalizeArmorType(s);
+  const tl = Number(s.tl);
+  if (!Number.isFinite(tl) || tl === 0) {
+    patch.tl = defaultArmorTlForType(armorType);
+  }
+  if (!s.magical && armorLooksMagical(item)) {
+    patch.magical = true;
+  }
+  return Object.keys(patch).length ? patch : null;
 }
 
 /** Attack progression base values for AB residual migration (mirrors attack-progression.mjs). */
@@ -47,15 +173,56 @@ function abProgressionBase(key, level) {
 /**
  * Migrate persisted combat.ab on WWN PCs to combat.abMod (residual offset).
  * @param {object} system
- * @param {{ warrior?: boolean }} [options]
+ * @param {{ warrior?: boolean, progression?: string }} [options]
  * @returns {{ combat: { abMod: number } } | null}
  */
-export function migratePcCombatAb(system, { warrior = false } = {}) {
+export function migratePcCombatAb(system, { warrior = false, progression } = {}) {
   if (system?.combat?.abMod !== undefined) return null;
+  // Partial updates and pruned defaults have no persisted `ab` to convert.
+  if (typeof system?.combat?.ab !== "number") return null;
   const level = Math.max(system.details?.level ?? 1, 1);
-  const oldAb = Number(system.combat?.ab) || 0;
-  const baseKey = warrior ? "warrior" : "expert";
+  const oldAb = Number(system.combat.ab) || 0;
+  const baseKey = progression
+    ?? (warrior ? "warrior" : "expert");
   return { combat: { abMod: oldAb - abProgressionBase(baseKey, level) } };
+}
+
+/**
+ * Build a visible, GM-editable Active Effect for a legacy/residual attack
+ * bonus delta instead of writing it as a raw persisted `combat.abMod`
+ * number nobody can see or change without console access. `abMod` is a
+ * pure AE target (prepareBaseData always zeroes the persisted value), so
+ * this is the only supported way a migrated flat attack-bonus adjustment
+ * can still apply.
+ * @param {number} delta
+ * @returns {{ name: string, img: string, system: { changes: object[] } }}
+ */
+export function buildMigratedAttackBonusEffect(delta) {
+  return {
+    name: "Migrated: Attack Bonus",
+    img: "icons/svg/upgrade.svg",
+    system: {
+      changes: [{ key: "system.combat.abMod", type: "add", value: delta, phase: "initial" }],
+    },
+  };
+}
+
+/**
+ * Infer attack progression for residual abMod from classEdges (or legacy warrior flag).
+ * @param {object} actor  Plain actor data
+ * @param {object} system
+ * @returns {string}
+ */
+export function inferAttackProgression(actor, system) {
+  const order = ["warrior", "partialWarrior", "expert", "mage", "none"];
+  let best = system?.warrior ? "warrior" : null;
+  for (const item of actor?.items ?? []) {
+    if (item.type !== "classEdge") continue;
+    const p = item.system?.attackProgression;
+    if (!p || p === "none") continue;
+    if (!best || order.indexOf(p) < order.indexOf(best)) best = p;
+  }
+  return best && best !== "none" ? best : "expert";
 }
 
 /** Remap item-local AE keys that target persisted bases instead of mod buckets. */
@@ -418,10 +585,40 @@ export function migrateFocus(item) {
       out.system.bonusSkillsPick = 1;
     }
   } else if (name === "die hard") {
-    seed([{ key: "system.hitDice.perLevelMod", type: "add", value: 2, phase: "final" }], {
-      effectName: "Die Hard (Level 1)",
-      focusLevel: 1,
+    seed(
+      [
+        { key: "system.hitDice.perLevelMod", type: "add", value: 2, phase: "final" },
+        { key: "system.combat.autoStabilize", type: "override", value: "true", phase: "final" },
+      ],
+      { effectName: "Die Hard (Level 1)", focusLevel: 1 },
+    );
+    if (!out.system.internalResource?.max) {
+      out.system.internalResource = { value: 0, max: 1 };
+      out.system.resourceLength = "day";
+    }
+    for (const effect of out.effects) {
+      if (effect.name !== "Die Hard (Level 1)") continue;
+      const changes = effect.system?.changes ?? effect.changes ?? [];
+      if (!changes.some((c) => c.key === "system.combat.autoStabilize")) {
+        changes.push({
+          key: "system.combat.autoStabilize",
+          type: "override",
+          value: "true",
+          phase: "final",
+        });
+        if (effect.system) effect.system.changes = changes;
+        else effect.changes = changes;
+      }
+    }
+  } else if (name === "unarmed combatant") {
+    seed([{ key: "system.combat.punchMissDamage", type: "override", value: "1d6", phase: "final" }], {
+      effectName: "Unarmed Combatant (Level 2)",
+      focusLevel: 2,
     });
+    if (!out.system.bonusSkills.length) {
+      out.system.bonusSkills = ["punch"];
+      out.system.bonusSkillsPick = 1;
+    }
   } else if (name === "impervious defense") {
     seed([{ key: "system.combat.innateAc.min", type: "upgrade", value: "@halfLevel + 15", phase: "final" }], {
       effectName: "Impervious Defense (Level 1)",
@@ -436,10 +633,27 @@ export function migrateFocus(item) {
       effectName: "Shocking Assault (Level 1)",
       focusLevel: 1,
     });
-    seed([{ key: "system.combat.meleeShock", type: "add", value: 2, phase: "final" }], {
-      effectName: "Shocking Assault (Level 2)",
-      focusLevel: 2,
-    });
+    seed(
+      [
+        { key: "system.combat.meleeShock", type: "add", value: 2, phase: "final" },
+        { key: "system.combat.unarmedShock", type: "add", value: 2, phase: "final" },
+      ],
+      { effectName: "Shocking Assault (Level 2)", focusLevel: 2 },
+    );
+    for (const effect of out.effects) {
+      if (effect.name !== "Shocking Assault (Level 2)") continue;
+      const changes = effect.system?.changes ?? effect.changes ?? [];
+      if (!changes.some((c) => c.key === "system.combat.unarmedShock")) {
+        changes.push({
+          key: "system.combat.unarmedShock",
+          type: "add",
+          value: 2,
+          phase: "final",
+        });
+        if (effect.system) effect.system.changes = changes;
+        else effect.changes = changes;
+      }
+    }
     if (!out.system.bonusSkills.length) {
       out.system.bonusSkills = ["stab", "punch"];
       out.system.bonusSkillsPick = 1;
@@ -450,29 +664,46 @@ export function migrateFocus(item) {
         effectName: "Polymath",
       });
     }
-  } else if (name === "developed attribute") {
-    const attrs = [
-      ["str", "Strength"],
-      ["dex", "Dexterity"],
-      ["con", "Constitution"],
-      ["int", "Intelligence"],
-      ["wis", "Wisdom"],
-      ["cha", "Charisma"],
-    ];
-    for (const [key, label] of attrs) {
-      seed([{ key: `system.abilities.${key}.baseMod`, type: "add", value: 1, phase: "initial" }], {
-        effectName: `Developed Attribute (${label})`,
-        skipFocusLevelSync: true,
-        disabled: true,
-      });
-    }
   } else if (name === "vigilant") {
     if (!hasSeeded((e) => (e.system?.changes ?? []).some((c) => c.key === "system.combat.initiative.individual.mod"))) {
       seed([{ key: "system.combat.initiative.individual.mod", type: "add", value: 100, phase: "initial" }]);
     }
   }
 
+  const developed = developedAttributeVariantFromName(item.name)
+    ?? (name === "developed attribute" ? developedAttributeVariantFromEffects(out.effects) : null);
+  if (developed) {
+    out.name = developedAttributeFocusName(developed);
+    const keepKey = `system.abilities.${developed.key}.baseMod`;
+    out.effects = out.effects.filter((effect) =>
+      (effect.system?.changes ?? effect.changes ?? []).some((c) => c.key === keepKey),
+    );
+    for (const effect of out.effects) {
+      effect.disabled = false;
+      effect.name = out.name;
+      effect.flags ??= {};
+      effect.flags.wwn ??= {};
+      effect.flags.wwn.focusLevel = 1;
+      delete effect.flags.wwn.skipFocusLevelSync;
+    }
+    seed([{ key: keepKey, type: "add", value: 1, phase: "initial" }], {
+      effectName: out.name,
+      focusLevel: 1,
+      disabled: false,
+    });
+  }
+
   applyFocusBonusSkillSeed(out.system, item.name);
+  if (item.name === "Origin Focus: Lizardman") {
+    for (const effect of out.effects) {
+      const changes = effect.system?.changes ?? effect.changes ?? [];
+      for (const change of changes) {
+        if (change.key === "system.combat.innateAc.min" && Number(change.value) === 13) {
+          change.value = 12;
+        }
+      }
+    }
+  }
   seedFocusAutomationEffects(item.name, seed);
   return out;
 }
@@ -492,7 +723,6 @@ export function migrateWeapon(item) {
       description: s.description ?? "",
       damage: s.damage ?? "1d6",
       bonus: Number(s.bonus) || 0,
-      skillDamage: !!s.skillDamage,
       shock: {
         damage: String(s.shock?.damage ?? ""),
         ac: Number(s.shock?.ac) || 15,
@@ -535,6 +765,8 @@ export function migrateWeapon(item) {
       stowed: !!s.stowed,
       weightless: normalizeWeightless(s.weightless),
       containerId: s.containerId ?? "",
+      firearm: !!s.firearm || isKnownFirearmWeapon(item),
+      tl: Number.isFinite(Number(s.tl)) ? Number(s.tl) : (isKnownFirearmWeapon(item) ? 4 : 0),
     },
   };
 }
@@ -542,6 +774,8 @@ export function migrateWeapon(item) {
 export function migrateArmor(item) {
   const s = item.system ?? {};
   const ac = Number(s.aac?.value) || 10;
+  const armorType = normalizeArmorType(s);
+  const tlNum = Number(s.tl);
   return {
     _id: item._id,
     name: item.name,
@@ -555,10 +789,13 @@ export function migrateArmor(item) {
       ac,
       acRanged: ac,
       mod: Number(s.aac?.mod) || 0,
-      type: normalizeArmorType(s),
+      type: armorType,
       soak: 0,
       traumaTarget: 6 + (Number(s.traumaMod) || 0),
       ashesHeavy: !!s.ashesHeavy,
+      tl: Number.isFinite(tlNum) && tlNum > 0 ? tlNum : defaultArmorTlForType(armorType),
+      magical: !!s.magical || armorLooksMagical(item),
+      powered: !!s.powered,
       price: Number(s.price) || 0,
       weight: Number(s.weight) || 0,
       quantity: 1,
@@ -568,6 +805,17 @@ export function migrateArmor(item) {
       containerId: s.containerId ?? "",
     },
   };
+}
+
+/**
+ * Gear that already has the WWN container block is considered modern and should
+ * not be fully rebuilt (rebuilds churn data and can drop fields).
+ * @param {object} system
+ * @returns {boolean}
+ */
+export function isModernGearSystem(system) {
+  const s = system ?? {};
+  return typeof s.container === "object" && s.container != null && "isContainer" in s.container;
 }
 
 export function migrateGear(item) {
@@ -604,6 +852,99 @@ export function migrateGear(item) {
   };
 }
 
+/**
+ * Convert gear used as ammunition into type `ammo`.
+ * @param {object} item
+ */
+export function migrateGearToAmmo(item) {
+  const s = item.system ?? {};
+  return {
+    _id: item._id,
+    name: item.name,
+    type: "ammo",
+    img: item.img,
+    sort: item.sort,
+    flags: item.flags ?? {},
+    effects: (item.effects ?? []).map(migrateEffectData),
+    system: {
+      description: s.description ?? "",
+      price: Number(s.price) || 0,
+      weight: Number(s.weight) || 0,
+      quantity: Number(s.quantity) || 1,
+      equipped: !!s.equipped,
+      stowed: !!s.stowed,
+      weightless: normalizeWeightless(s.weightless),
+      containerId: s.containerId ?? "",
+      charges: {
+        value: Number(s.charges?.value) || 0,
+        max: Number(s.charges?.max) || 0,
+      },
+    },
+  };
+}
+
+/**
+ * Collect ammo id / fallback needles from weapon items on an actor.
+ * @param {object[]} items
+ * @returns {{ ids: Set<string>, fallbacks: string[] }}
+ */
+export function collectWeaponAmmoNeedles(items) {
+  const ids = new Set();
+  const fallbacks = [];
+  for (const i of items ?? []) {
+    if (i.type !== "weapon") continue;
+    const s = i.system ?? {};
+    if (s.ammoId) ids.add(s.ammoId);
+    const fb = String(s.ammoFallback ?? "").trim();
+    if (fb) fallbacks.push(fb);
+  }
+  return { ids, fallbacks };
+}
+
+/**
+ * Whether a gear item matches a weapon ammo link needle.
+ * @param {object} item
+ * @param {{ ids: Set<string>, fallbacks: string[] }} needles
+ */
+export function gearMatchesAmmoNeedle(item, needles) {
+  if (!item || item.type !== "item") return false;
+  const id = item._id ?? item.id ?? "";
+  if (needles.ids.has(id)) return true;
+  return needles.fallbacks.some((fb) => ammoNameMatches(fb, item.name));
+}
+
+const RETIRED_ART_ARMOR_NAMES = new Set([
+  "cold flesh",
+  "pavis of elements",
+  "unarmored defense",
+]);
+
+/**
+ * @param {object} item
+ * @returns {boolean}
+ */
+export function isRetiredArtArmorItem(item) {
+  if (item?.type !== "armor") return false;
+  return RETIRED_ART_ARMOR_NAMES.has(String(item.name ?? "").trim().toLowerCase());
+}
+
+/**
+ * Migrate embedded item list with a second pass for weapon-linked gear → ammo.
+ * @param {object[]} items
+ * @returns {object[]}
+ */
+export function migrateActorItems(items) {
+  const first = (items ?? [])
+    .filter((i) => !isRetiredArtArmorItem(i))
+    .map((i) => applyEmbeddedItemMigration(i));
+  const needles = collectWeaponAmmoNeedles(first);
+  return first.map((i) => {
+    if (i.type !== "item") return i;
+    if (!gearMatchesAmmoNeedle(i, needles)) return i;
+    return applyEmbeddedItemMigration(migrateGearToAmmo(i));
+  });
+}
+
 /** Add NPC per-round attack counter defaults to WWN weapons missing the field. */
 export function repairWwnWeaponCounter(system) {
   if (!system) return null;
@@ -635,25 +976,11 @@ export function repairWwnWeaponAmmo(system) {
   };
 }
 
+/** Drop leftover stored skill slugs; formula keys come from the item name. */
 export function migrateSkill(item) {
   const s = item.system ?? {};
-  return {
-    _id: item._id,
-    name: item.name,
-    type: "skill",
-    img: item.img,
-    sort: item.sort,
-    flags: item.flags ?? {},
-    effects: (item.effects ?? []).map(migrateEffectData),
-    system: {
-      description: s.description ?? "",
-      ownedLevel: Number.isFinite(Number(s.ownedLevel)) ? Number(s.ownedLevel) : -1,
-      score: s.score ?? "int",
-      skillDice: s.skillDice ?? "2d6",
-      secondary: !!s.secondary,
-      slug: item.name.slugify({ strict: true }).replace(/-/g, ""),
-    },
-  };
+  if (s.slug === undefined) return null;
+  return { _id: item._id, system: { "-=slug": null } };
 }
 
 /**
@@ -707,6 +1034,7 @@ export function migrateItemData(item) {
         const patch = {
           ...(repairWwnWeaponCounter(s) ?? {}),
           ...(repairWwnWeaponAmmo(s) ?? {}),
+          ...(repairWwnWeaponFirearm(item) ?? {}),
         };
         // Always coerce legacy blank shock.ac even when ammo/counter are fine.
         const shockAc = s.shock?.ac;
@@ -719,16 +1047,83 @@ export function migrateItemData(item) {
       }
       break;
     }
-    case "armor":
-      if (s.aac !== undefined || s.acRanged === undefined) result = migrateArmor(item);
-      else result = migrateWwnArmorTrauma(item);
+    case "armor": {
+      if (s.aac !== undefined || s.acRanged === undefined) {
+        result = migrateArmor(item);
+      } else {
+        const trauma = migrateWwnArmorTrauma(item);
+        const tlMag = repairWwnArmorTlMagical(item);
+        if (trauma || tlMag) {
+          result = {
+            _id: item._id,
+            system: {
+              ...(trauma?.system ?? {}),
+              ...(tlMag ?? {}),
+            },
+          };
+        } else {
+          result = null;
+        }
+      }
       break;
-    case "item": result = migrateGear(item); break;
-    case "skill": result = s.slug !== undefined ? null : migrateSkill(item); break;
+    }
+    case "item":
+      if (isKnownAmmoItem(item)) {
+        result = migrateGearToAmmo(item);
+      } else if (isModernGearSystem(s)) {
+        result = null;
+      } else {
+        result = migrateGear(item);
+      }
+      break;
+    case "ammo":
+      result = null;
+      break;
+    case "skill": result = migrateSkill(item); break;
     default: return null; // asset etc. — out of scope
   }
   if (result?.img) result.img = remapAssetPath(result.img);
   return result;
+}
+
+/**
+ * Whether a {@link migrateItemData} result is a full document replacement
+ * rather than a partial patch. Full rebuilds (art→power, gear→ammo, legacy
+ * armor, …) always carry name + type + system. Four dispatcher paths instead
+ * return a bare `system` fragment: the power internal-resource repair and the
+ * weapon `skillId` repair (which carry no `_id` either), the modern-armor
+ * trauma / TL repair, and {@link migrateSkill}.
+ *
+ * The two MUST be applied differently, and both call sites depend on this:
+ * {@link applyEmbeddedItemMigration} merges a patch instead of swapping the
+ * document, and migrate.mjs must not pass `recursive: false` for a patch --
+ * that option makes Foundry wrap each root key in a ForcedReplacement (see
+ * DataModel#updateSource → #performNonRecursiveUpdate), so a partial `system`
+ * would replace the whole object and every field the patch omits would
+ * silently reset to its schema `initial`.
+ * @param {object|null} data
+ * @returns {boolean}
+ */
+export function isFullItemReplacement(data) {
+  return data?.type != null && data?.system != null && data?.name != null;
+}
+
+/**
+ * Foundry update options for applying a {@link migrateItemData} result to a
+ * live world Item.
+ *
+ * NOTE the direction of `recursive`, which is easy to get backwards: Foundry's
+ * `recursive: false` is the REPLACE mode (each root key is wrapped in a
+ * ForcedReplacement), and `recursive: true` is the MERGE mode. So a full
+ * rebuild wants `false` and a partial patch wants `true` -- verified against
+ * a live v14 world: a skill patch applied with `false` reset ownedLevel 2 → -1,
+ * pointsInvested 4 → 0, score str → int and cleared the description, while
+ * `true` kept all of them and still dropped the legacy key.
+ * @param {object} data  A migrateItemData result
+ * @returns {{ enforceTypes: boolean, diff: boolean, recursive: boolean }}
+ */
+export function worldItemUpdateOptions(data) {
+  return { enforceTypes: false, diff: false, recursive: !isFullItemReplacement(data) };
 }
 
 /**
@@ -741,8 +1136,7 @@ export function applyEmbeddedItemMigration(item) {
   if (!item || typeof item !== "object") return item;
   const migrated = migrateItemData(item);
   if (!migrated) return item;
-  // Full document replacements always include name + type + system.
-  if (migrated.type != null && migrated.system != null && migrated.name != null) {
+  if (isFullItemReplacement(migrated)) {
     return {
       ...migrated,
       _id: item._id ?? migrated._id,
@@ -752,12 +1146,25 @@ export function applyEmbeddedItemMigration(item) {
   // Partial patch (e.g. `{ system: { … } }`) — shallow-merge system.
   const out = { ...item, ...migrated };
   if (migrated.system && item.system) {
-    out.system = { ...item.system, ...migrated.system };
+    out.system = applyMinusKeys({ ...item.system, ...migrated.system }, migrated.system);
     if (migrated.system.shock && item.system.shock) {
-      out.system.shock = { ...item.system.shock, ...migrated.system.shock };
+      out.system.shock = applyMinusKeys(
+        { ...item.system.shock, ...migrated.system.shock },
+        migrated.system.shock,
+      );
     }
   }
   return out;
+}
+
+/** Apply Foundry `-=field` deletions from a patch onto a merged object. */
+function applyMinusKeys(merged, patch) {
+  for (const key of Object.keys(patch ?? {})) {
+    if (!key.startsWith("-=")) continue;
+    delete merged[key];
+    delete merged[key.slice(2)];
+  }
+  return merged;
 }
 
 /* -------------------------------------------- */
@@ -795,18 +1202,45 @@ export function migrateActorData(actor) {
 function migrateCharacter(actor) {
   const s = actor.system ?? {};
   const isWwn = !!s.scores;
-  const items = (actor.items ?? []).map((i) => applyEmbeddedItemMigration(i));
+  const items = migrateActorItems(actor.items ?? []);
   const effects = (actor.effects ?? []).map(migrateEffectData);
 
   if (!isWwn) {
-    const combatPatch = migratePcCombatAb(s, { warrior: !!s.warrior });
+    // One-shot world-migrate concern: recomputing/clearing this on every
+    // Actor.migrateData (which runs on every load, not just world migrate)
+    // is unsafe — it can't tell a real persisted residual from a pruned
+    // partial-update payload. So this branch only acts here, in the
+    // world-migrate pass, on the actor's full persisted data.
+    //
+    // Any nonzero persisted combat.abMod at this point is stale: it is
+    // either the original legacy-ab residual from the 2.0.0 rewrite, or
+    // leftover from the 2026-07-21..2026-08-15 window where this exact
+    // conversion ran on every Actor.migrateData call and could misfire on
+    // partial-update payloads (see isSpuriousExpertAbResidual). Either way
+    // prepareBaseData now always zeroes the persisted value at runtime, so
+    // it contributes nothing live and would otherwise just sit there as an
+    // invisible, unexplained number nobody can see or fix through the UI —
+    // exactly how the Decimus bug had to be diagnosed by hand. Convert it
+    // into a visible, GM-editable "Migrated: Attack Bonus" Active Effect
+    // instead of silently discarding or silently preserving it as data.
+    // Do not try to distinguish the two origins; surfacing either as an
+    // editable effect is strictly better than the status quo.
     const remappedEffects = effects.map((e) => remapCombatAbEffect(e));
-    if (!combatPatch) {
-      return { type: actor.type, items, effects: remappedEffects, system: null };
+    const staleAbMod = Number(s.combat?.abMod) || 0;
+    if (staleAbMod !== 0) {
+      const system = foundry.utils.deepClone(s);
+      system.combat = {
+        ...(typeof s.combat === "object" && s.combat ? foundry.utils.deepClone(s.combat) : {}),
+        abMod: 0,
+      };
+      return {
+        type: actor.type,
+        items,
+        effects: [...remappedEffects, buildMigratedAttackBonusEffect(staleAbMod)],
+        system,
+      };
     }
-    const system = foundry.utils.deepClone(s);
-    system.combat = { abMod: combatPatch.combat.abMod };
-    return { type: actor.type, items, effects: remappedEffects, system };
+    return { type: actor.type, items, effects: remappedEffects, system: null };
   }
 
   /* Abilities */
@@ -860,10 +1294,17 @@ function migrateCharacter(actor) {
   /* Hit dice */
   const hd = parseHdString(s.hp?.hd) ?? { die: "d6", perLevelMod: 0 };
   const level = Number(s.details?.level) || 1;
+  // Legacy `thac0.bba` was a hand-typed attack-bonus number (no class-based
+  // formula existed pre-2.0.0). Preserve any nonzero delta from the newly
+  // assigned class(es) as a visible "Migrated: Attack Bonus" Active Effect
+  // rather than baking it into persisted combat.abMod, which is a pure AE
+  // target that prepareBaseData always zeroes and nothing on the sheet can
+  // see or edit.
   const abMod = migratePcCombatAb(
     { combat: { ab: Number(s.thac0?.bba) || 0 }, details: { level } },
     { warrior: !!s.warrior }
   )?.combat?.abMod ?? 0;
+  if (abMod) effects.push(buildMigratedAttackBonusEffect(abMod));
 
   const system = {
     hp: { value: Number(s.hp?.value) || 1, max: Number(s.hp?.max) || 1 },
@@ -896,7 +1337,11 @@ function migrateCharacter(actor) {
             ? !s.skills.locked
             : false,
     },
-    favorites: [],
+    favorites: (() => {
+      const itemIds = new Set(items.map((i) => i._id || i.id).filter(Boolean));
+      const prev = Array.isArray(s.favorites) ? s.favorites : [];
+      return prev.filter((id) => typeof id === "string" && itemIds.has(id));
+    })(),
     languages: Array.isArray(s.languages?.value) ? s.languages.value : [],
     casting: {
       prepared: {
@@ -909,7 +1354,6 @@ function migrateCharacter(actor) {
       wage: String(s.retainer?.wage ?? ""),
     },
     currencyShare: Number(s.currency?.share) || 100,
-    combat: { abMod },
     movement: { base: { value: Number(s.movement?.base) || 30 } },
     biography: s.details?.biography ?? "",
   };
@@ -920,7 +1364,7 @@ function migrateCharacter(actor) {
 function migrateMonster(actor) {
   const s = actor.system ?? {};
   const isWwn = !!s.hp?.hd && !s.hd;
-  const items = (actor.items ?? []).map((i) => applyEmbeddedItemMigration(i));
+  const items = migrateActorItems(actor.items ?? []);
   const effects = (actor.effects ?? []).map(migrateEffectData);
 
   if (!isWwn) return { type: actor.type, items, effects, system: null };

@@ -2,6 +2,7 @@
 <section class="tab {{tab.cssClass}}" data-group="{{tab.group}}" data-tab="{{tab.id}}">
   <div class="wwn-attributes-body">
     <div class="wwn-attributes-grid">
+      <div class="wwn-form-stack">
       <div class="wwn-form-panel">
         <div class="wwn-section-header">{{localize "WWN.Starship.Weapon"}}</div>
         <div class="wwn-form-panel-fields">
@@ -40,53 +41,6 @@
         </div>
       </div>
       <div class="wwn-form-panel">
-        <div class="wwn-section-header">{{localize "WWN.Starship.Combat"}}</div>
-        <div class="wwn-form-panel-fields">
-          <div class="form-group">
-            <label>{{localize "WWN.Starship.Damage"}}</label>
-            <div class="form-fields">
-              <input type="text" name="system.damage" value="{{system.damage}}" data-dtype="String" />
-            </div>
-          </div>
-          <div class="form-group">
-            <label>{{localize "WWN.Starship.Hardpoints"}}</label>
-            <div class="form-fields">
-              <input type="number" name="system.hardpoints" value="{{system.hardpoints}}" min="0" step="1" data-dtype="Number" />
-            </div>
-          </div>
-          <div class="form-group">
-            <label>{{localize "WWN.Starship.TechLevel"}}</label>
-            <div class="form-fields">
-              <input type="number" name="system.tl" value="{{system.tl}}" step="1" data-dtype="Number" />
-            </div>
-          </div>
-          <div class="form-group">
-            <label>{{localize "WWN.Starship.AttackBonus"}}</label>
-            <div class="form-fields">
-              <input type="number" name="system.attackBonus" value="{{system.attackBonus}}" step="1" data-dtype="Number" />
-            </div>
-          </div>
-          <div class="form-group wwn-form-span">
-            <label>{{localize "WWN.Starship.Qualities"}}</label>
-            <div class="form-fields">
-              <input type="text" name="system.qualities" value="{{system.qualities}}" data-dtype="String" />
-            </div>
-          </div>
-          <div class="form-group">
-            <label>{{localize "WWN.Starship.Ammo"}}</label>
-            <div class="form-fields">
-              <input type="number" name="system.ammo" value="{{system.ammo}}" min="0" step="1" data-dtype="Number" />
-            </div>
-          </div>
-          <div class="form-group">
-            <label>{{localize "WWN.Starship.AmmoCost"}}</label>
-            <div class="form-fields">
-              <input type="number" name="system.ammoCost" value="{{system.ammoCost}}" min="0" step="1" data-dtype="Number" />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div class="wwn-form-panel">
         <div class="wwn-section-header">{{localize "WWN.Starship.Equipment"}}</div>
         <div class="wwn-form-panel-fields">
           <div class="form-group">
@@ -114,6 +68,57 @@
             </div>
           </div>
         </div>
+      </div>
+      </div>
+
+      <div class="wwn-form-stack">
+      <div class="wwn-form-panel">
+        <div class="wwn-section-header">{{localize "WWN.Starship.Combat"}}</div>
+        <div class="wwn-form-panel-fields">
+          <div class="form-group">
+            <label>{{localize "WWN.Starship.Damage"}}</label>
+            <div class="form-fields">
+              <input type="text" name="system.damage" value="{{system.damage}}" data-dtype="String" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label>{{localize "WWN.Starship.AttackBonus"}}</label>
+            <div class="form-fields">
+              <input type="number" name="system.attackBonus" value="{{system.attackBonus}}" step="1" data-dtype="Number" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label>{{localize "WWN.Starship.Hardpoints"}}</label>
+            <div class="form-fields">
+              <input type="number" name="system.hardpoints" value="{{system.hardpoints}}" min="0" step="1" data-dtype="Number" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label>{{localize "WWN.Starship.TechLevel"}}</label>
+            <div class="form-fields">
+              <input type="number" name="system.tl" value="{{system.tl}}" step="1" data-dtype="Number" />
+            </div>
+          </div>
+          <div class="form-group wwn-form-span">
+            <label>{{localize "WWN.Starship.Qualities"}}</label>
+            <div class="form-fields">
+              <input type="text" name="system.qualities" value="{{system.qualities}}" data-dtype="String" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label>{{localize "WWN.Starship.Ammo"}}</label>
+            <div class="form-fields">
+              <input type="number" name="system.ammo" value="{{system.ammo}}" min="0" step="1" data-dtype="Number" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label>{{localize "WWN.Starship.AmmoCost"}}</label>
+            <div class="form-fields">
+              <input type="number" name="system.ammoCost" value="{{system.ammoCost}}" min="0" step="1" data-dtype="Number" />
+            </div>
+          </div>
+        </div>
+      </div>
       </div>
     </div>
   </div>

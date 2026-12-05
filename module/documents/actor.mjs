@@ -7,9 +7,11 @@
 import { computeLevelUpSkillGrant } from "../helpers/skill-points.mjs";
 import { mergeWeaponFavorites } from "../helpers/favorites.mjs";
 import { CREATABLE_ACTOR_TYPES, isNpc, isPc } from "../helpers/actor-types.mjs";
-import { migrateActorData, applyEmbeddedItemMigration } from "../migration/transforms.mjs";
+import { migrateActorData, migrateActorItems } from "../migration/transforms.mjs";
 import { splitSoakDamage } from "../helpers/power-armor-damage.mjs";
 import { getPrimarySkillData } from "../helpers/skill-set.mjs";
+import { isDuplicateOfItemTransfer } from "../helpers/effect-transfer-dedup.mjs";
+import { caseInsensitiveRollData } from "../helpers/roll-data.mjs";
 
 export class WwnActor extends Actor {
   /**
@@ -30,8 +32,8 @@ export class WwnActor extends Actor {
   }
 
   /**
-   * Migrate embedded items (art→power, etc.) and legacy system shapes before
-   * schema validation. Actor types stay `character`/`monster` (pc/npc are
+   * Migrate embedded items (art→power, gear→ammo, etc.) and legacy system shapes
+   * before schema validation. Actor types stay `character`/`monster` (pc/npc are
    * reverse aliases only — never remapped here).
    * @override
    */
@@ -50,7 +52,8 @@ export class WwnActor extends Actor {
           `WWN | Dropped ${before - source.items.length} invalid embedded item(s) on actor ${source.name ?? source._id}`
         );
       }
-      source.items = source.items.map((i) => applyEmbeddedItemMigration(i));
+      // Includes known-name + weapon-linked gear→ammo (power armor, starships, etc.).
+      source.items = migrateActorItems(source.items);
     }
 
     // Shape-only migration for PCs/NPCs (preserves stored type).
@@ -81,10 +84,31 @@ export class WwnActor extends Actor {
 
   /** @override */
   getRollData() {
-    if (typeof this.system.getRollData === "function") {
-      return this.system.getRollData();
+    const data = typeof this.system.getRollData === "function"
+      ? this.system.getRollData()
+      : foundry.utils.deepClone(this.system);
+    return caseInsensitiveRollData(data);
+  }
+
+  /**
+   * Foundry v14 yields both `this.effects` and item `transfer` effects.
+   * Transferred copies also live on the actor (often in `_source.effects`);
+   * applying both stacks add-mode changes (ability mods, HD).
+   * Skip actor-side copies of item transfer effects; apply the item effects once.
+   * Actor-owned clones (e.g. power on-use AEs) still apply.
+   * @override
+   * @yields {ActiveEffect}
+   */
+  *allApplicableEffects() {
+    for (const effect of this.effects) {
+      if (isDuplicateOfItemTransfer(this, effect)) continue;
+      yield effect;
     }
-    return foundry.utils.deepClone(this.system);
+    for (const item of this.items) {
+      for (const effect of item.effects) {
+        if (effect.transfer) yield effect;
+      }
+    }
   }
 
   /** @inheritDoc */
@@ -93,6 +117,35 @@ export class WwnActor extends Actor {
     if (allowed === false) return false;
     if (isPc(this)) {
       this.updateSource({ prototypeToken: { actorLink: true, disposition: 1 } });
+      if (options.wwnSkipSeeding !== true) await this.#seedNewPcItems();
+    }
+    if (this.type === "project") {
+      // Projects are placed as stationary structures/effects; link the token
+      // so edits from a placed token's sheet write back to the world Actor
+      // (an unlinked token would silently fork into a synthetic copy).
+      this.updateSource({ prototypeToken: { actorLink: true } });
+    }
+    if (this.type === "party") {
+      // Players need to see the shared pool/roster without per-actor grants.
+      if (!foundry.utils.hasProperty(data, "ownership.default")) {
+        this.updateSource({ "ownership.default": CONST.DOCUMENT_OWNERSHIP_LEVELS.OBSERVER });
+      }
+      if (!this.items.some((i) => i.type === "currency")) {
+        // Same atomic-create mechanism as #seedNewPcItems below (updateSource
+        // in _preCreate, not a post-create createEmbeddedDocuments call) --
+        // see that method's doc-comment for why the latter double-seeds
+        // under a two-client GM session.
+        const itemsData = buildDefaultCurrencyItemsData().map((d) => ({
+          ...d,
+          _id: foundry.utils.randomID(),
+        }));
+        this.updateSource({ items: itemsData });
+      }
+    }
+    // Per-type default icons (mirrors WwnItem._preCreate).
+    if (!data.img || data.img === Actor.DEFAULT_ICON) {
+      const icon = CONFIG.WWN.defaultIcons[this.type];
+      if (icon) this.updateSource({ img: icon });
     }
   }
 
@@ -127,30 +180,43 @@ export class WwnActor extends Actor {
 
   async #postLevelUpSkillGrant({ newLevel, gained, perLevel }) {
     const { createCardMessage } = await import("../chat/chat-card.mjs");
+    const esc = foundry.utils.escapeHTML;
+    const body = game.i18n.format("WWN.Skills.LevelUpGrantBody", {
+      user: esc(game.user.name),
+      name: esc(this.name),
+      level: newLevel,
+      gained,
+      perLevel,
+    });
     await createCardMessage({
       actor: this,
       title: game.i18n.localize("WWN.Skills.LevelUpGrant"),
-      context: {
-        body: `<p>${game.i18n.format("WWN.Skills.LevelUpGrantBody", {
-          user: game.user.name,
-          name: this.name,
-          level: newLevel,
-          gained,
-          perLevel,
-        })}</p>`,
-      },
+      bodyTemplate: "systems/wwn/templates/chat/notice-body.hbs",
+      context: { bodyHtml: `<p>${body}</p>` },
     });
   }
 
-  /** @inheritDoc */
-  _onCreate(data, options, userId) {
-    super._onCreate(data, options, userId);
-    if (userId !== game.user.id) return;
-    if (isPc(this) && options.wwnSkipSeeding !== true) this.#seedNewPc();
-  }
-
-  /** Seed primary skills from the configured skill pack and the default currency set. */
-  async #seedNewPc() {
+  /**
+   * Build starter skills + currency for a brand-new PC and merge them directly
+   * into the creation payload via updateSource (called from _preCreate).
+   *
+   * This intentionally does NOT create the items via a post-creation
+   * createEmbeddedDocuments call from _onCreate. That approach seeded exactly
+   * once under normal conditions, but _onCreate's `userId === game.user.id`
+   * guard only checks "did my logged-in account initiate this" — if the same
+   * account is connected from more than one client (two browser tabs/windows
+   * open to the same world, a common dev/GM habit), every such client passes
+   * that guard independently and each one runs the post-create seeding, so a
+   * single actor creation could get its starter skills and currency doubled
+   * (observed: 2x Copper/Silver/Gold instead of 1x). Building the items into
+   * the creation payload in _preCreate avoids the whole category of bug:
+   * _preCreate only ever runs on the single client that actually initiates
+   * the `Actor.create()` call, so the actor and its starter items are written
+   * to the database together as one atomic create — every other connected
+   * client (including a duplicate session of the same account) just receives
+   * the already-complete document and never runs this method at all.
+   */
+  async #seedNewPcItems() {
     const toCreate = [];
 
     if (!this.items.some((i) => i.type === "skill")) {
@@ -161,18 +227,12 @@ export class WwnActor extends Actor {
     }
 
     if (!this.items.some((i) => i.type === "currency")) {
-      const setKey = game.settings.get("wwn", "defaultCurrencySet") ?? "silver";
-      const set = CONFIG.WWN.currencySets[setKey] ?? CONFIG.WWN.currencySets.silver;
-      for (const c of set) {
-        toCreate.push({
-          type: "currency",
-          name: game.i18n.localize(c.name),
-          system: { multiplier: c.multiplier, perSlot: c.perSlot, carried: 0, banked: 0 },
-        });
-      }
+      toCreate.push(...buildDefaultCurrencyItemsData());
     }
 
-    if (toCreate.length) await this.createEmbeddedDocuments("Item", toCreate, { wwnSeeding: true });
+    if (!toCreate.length) return;
+    const itemsData = toCreate.map((d) => ({ ...foundry.utils.deepClone(d), _id: foundry.utils.randomID() }));
+    this.updateSource({ items: itemsData });
   }
 
   /** @inheritDoc */
@@ -248,7 +308,14 @@ export class WwnActor extends Actor {
     value = ctx.amount;
 
     const hpBefore = this.system.hp.value;
-    const hpAfter = Math.clamp(hpBefore - value, 0, this.system.hp.max);
+    let hpAfter = Math.clamp(hpBefore - value, 0, this.system.hp.max);
+    // Defensive: a NaN/undefined input anywhere upstream (a hook mutating
+    // ctx.amount to something non-numeric, or a corrupt hp.value already on
+    // the actor) must never reach update() -- hp.value is a required,
+    // non-nullable NumberField and a bad write here throws a
+    // DataModelValidationError (seen intermittently on the power-armor
+    // pilot-overflow path even when the final numbers looked correct).
+    if (!Number.isFinite(hpAfter)) hpAfter = Number.isFinite(hpBefore) ? hpBefore : 0;
     const excess = value > 0 ? Math.max(value - hpBefore, 0) : 0;
 
     await this.update({ "system.hp.value": hpAfter });
@@ -290,7 +357,36 @@ export class WwnActor extends Actor {
     value = ctx.amount;
 
     if (soakTaken > 0) {
-      await this.update({ "system.soak.value": soakRemaining });
+      const safeSoakRemaining = Number.isFinite(soakRemaining) ? soakRemaining : 0;
+      await this.update({ "system.soak.value": safeSoakRemaining });
+    }
+
+    const emptySuit = !!this.system.derived?.emptySuit?.active;
+
+    // Black Ofuda empty VI suit: overflow damages suit viHp, not the linked pilot.
+    if (emptySuit) {
+      const hpBefore = this.system.viHp?.value ?? 0;
+      const hpMax = this.system.viHp?.max ?? this.system.derived.emptySuit.hp ?? 15;
+      let hpAfter = hpBefore;
+      if (value !== 0) {
+        if (value < 0) hpAfter = Math.min(hpMax, hpBefore - value);
+        else hpAfter = Math.max(0, hpBefore - value);
+        if (!Number.isFinite(hpAfter)) hpAfter = Number.isFinite(hpBefore) ? hpBefore : 0;
+        await this.update({ "system.viHp.value": hpAfter });
+      }
+      Object.assign(ctx, {
+        applied: hpBefore - hpAfter,
+        excess: 0,
+        hpBefore,
+        hpAfter,
+        soakRemaining,
+        emptySuit: true,
+      });
+      Hooks.callAll("wwn.applyDamage", this, ctx);
+      if (hpAfter === 0 && hpBefore > 0) {
+        Hooks.callAll("wwn.actorZeroHp", this, ctx);
+      }
+      return;
     }
 
     const pilotUuid = this.system.pilot?.actor;
@@ -336,8 +432,27 @@ export class WwnActor extends Actor {
       pilotUuid,
     });
     Hooks.callAll("wwn.applyDamage", this, ctx);
+
+    // Backseat Driver: ≥15 after soak split (overflow to pilot), not pre-soak total.
+    try {
+      const { checkBackseatIncap } = await import("../helpers/power-armor-effects.mjs");
+      await checkBackseatIncap(this, value);
+    } catch (err) {
+      console.warn("WWN | Backseat Driver check failed", err);
+    }
+
     if (hpAfter === 0 && hpBefore > 0) {
       Hooks.callAll("wwn.actorZeroHp", pilot, ctx);
+      if (this.system.derived?.capabilities?.traumaStabilizer) {
+        try {
+          if (!pilot.getFlag("wwn", "stabilized")) {
+            await pilot.setFlag("wwn", "stabilized", true);
+            ui.notifications?.info?.(game.i18n.localize("WWN.PowerArmor.TraumaStabilized"));
+          }
+        } catch (err) {
+          console.warn("WWN | Trauma Stabilizer flag failed", err);
+        }
+      }
     }
   }
 
@@ -381,4 +496,28 @@ export class WwnActor extends Actor {
     else favorites.push(itemId);
     return this.update({ "system.favorites": favorites });
   }
+}
+
+/**
+ * Build plain currency-item data for the world's configured default
+ * currency set (no `_id` -- callers assign one before merging into a
+ * creation payload). Shared by a new PC's starter currency
+ * (#seedNewPcItems) and a new Party actor's starter pool.
+ * @returns {object[]}
+ */
+function buildDefaultCurrencyItemsData() {
+  const setKey = game.settings.get("wwn", "defaultCurrencySet") ?? "silver";
+  const set = CONFIG.WWN.currencySets[setKey] ?? CONFIG.WWN.currencySets.silver;
+  // Items built here are merged straight into the creation payload via
+  // updateSource, which bypasses Item#_preCreate — so its per-type
+  // default-icon fallback never runs for these. Set img explicitly, same
+  // source and fallback as the legacy migration transform
+  // (module/migration/transforms.mjs, WWN_CURRENCIES seeding).
+  const icon = CONFIG.WWN?.defaultIcons?.currency ?? "icons/svg/coins.svg";
+  return set.map((c) => ({
+    type: "currency",
+    name: game.i18n.localize(c.name),
+    img: icon,
+    system: { multiplier: c.multiplier, perSlot: c.perSlot, carried: 0, banked: 0 },
+  }));
 }

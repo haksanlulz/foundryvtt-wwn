@@ -92,8 +92,12 @@ export function registerSettings() {
     hint: "WWN.Setting.MovementRateHint",
     scope: "world",
     type: String,
-    default: "movewwn",
-    choices: { movewwn: "WWN.Setting.MoveWWN", movebx: "WWN.Setting.MoveBX" },
+    default: "feet",
+    choices: {
+      feet: "WWN.Setting.MoveFeet",
+      meters: "WWN.Setting.MoveMeters",
+      bx: "WWN.Setting.MoveBX",
+    },
   });
 
   registerWwnSetting("showMovement", {
@@ -342,6 +346,14 @@ export function registerSettings() {
     default: false,
   });
 
+  registerWwnSetting("showAlignment", {
+    name: "WWN.Setting.ShowAlignment",
+    hint: "WWN.Setting.ShowAlignmentHint",
+    scope: "world",
+    type: Boolean,
+    default: false,
+  });
+
   /* ---- Hidden / infrastructure ---- */
   registerWwnSetting("collapsedSections", {
     scope: "client",
@@ -374,6 +386,18 @@ export function registerSettings() {
   });
 
   registerWwnSetting("classAssignmentFlagRepairDone", {
+    scope: "world",
+    type: Boolean,
+    default: false,
+  });
+
+  registerWwnSetting("bonusSkillsGrantedBackfillDone", {
+    scope: "world",
+    type: Boolean,
+    default: false,
+  });
+
+  registerWwnSetting("partyLegacySeedDone", {
     scope: "world",
     type: Boolean,
     default: false,

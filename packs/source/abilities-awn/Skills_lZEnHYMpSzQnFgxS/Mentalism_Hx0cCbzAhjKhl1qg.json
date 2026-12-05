@@ -8,9 +8,7 @@
     "description": "Mentalism represents a Mentalist's mastery of their particular brand of Psychic abilities.",
     "ownedLevel": -1,
     "score": "int",
-    "skillDice": "2d6",
-    "secondary": true,
-    "slug": "mentalism"
+    "secondary": true
   },
   "_stats": {
     "systemId": "wwn",

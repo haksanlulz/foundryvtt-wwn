@@ -12,9 +12,7 @@
     "description": "Sing, act, dance, orate, or otherwise perform impressively for an audience. Compose music, plays, writings, or other works of performance art. Most performers will have a particular field they excel at, though polymaths might exist if the PC’s background is appropriate for such versatility.",
     "ownedLevel": -1,
     "score": "cha",
-    "skillDice": "2d6",
-    "secondary": false,
-    "slug": "perform"
+    "secondary": false
   },
   "_stats": {
     "systemId": "wwn",

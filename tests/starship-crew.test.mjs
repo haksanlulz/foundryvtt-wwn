@@ -11,6 +11,7 @@ import {
   gunnerySkillName,
   bestAttributeMod,
   buildStationAssignmentUpdate,
+  npcStationSkillBonus,
 } from "../module/helpers/starship-crew.mjs";
 
 describe("starship-crew", () => {
@@ -126,6 +127,22 @@ describe("bestAttributeMod", () => {
   });
 });
 
+describe("npcStationSkillBonus", () => {
+  it("takes the flat bonus from skill-check style formulas", () => {
+    assert.equal(npcStationSkillBonus("2d6+2"), 2);
+    assert.equal(npcStationSkillBonus("2d6 + 3"), 3);
+    assert.equal(npcStationSkillBonus("2d6-1"), -1);
+    assert.equal(npcStationSkillBonus("1d20+5"), 5);
+  });
+
+  it("handles bare numbers and formulas with no bonus", () => {
+    assert.equal(npcStationSkillBonus("2"), 2);
+    assert.equal(npcStationSkillBonus("+4"), 4);
+    assert.equal(npcStationSkillBonus("2d6"), 0);
+    assert.equal(npcStationSkillBonus(""), 0);
+  });
+});
+
 describe("buildStationAssignmentUpdate", () => {
   it("assigns an actor UUID to the chosen station", () => {
     assert.deepEqual(buildStationAssignmentUpdate({}, "bridge", "Actor.abc"), {
@@ -164,6 +181,11 @@ describe("starship station roll wiring", () => {
       source,
       /WwnDice\.rollSkill\(resolved\.actor, skill, \{ skipDialog, title \}\)/,
     );
-    assert.match(source, /resolveSkillDiceFormula/);
+    // NPC station checks (no skill item) roll a fixed 2d6 base -- skills no
+    // longer carry their own skillDice tier.
+    assert.match(
+      source,
+      /new RollParts\(\)\.add\(`\$\{BASE_SKILL_DICE_COUNT\}d6`, game\.i18n\.localize\("WWN\.Roll\.SkillDice"\)\)/,
+    );
   });
 });

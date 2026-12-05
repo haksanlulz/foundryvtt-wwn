@@ -7,8 +7,12 @@ import { isPc } from "../helpers/actor-types.mjs";
 const NS = "wwn";
 const SYNC_TYPES = new Set(["focus", "classEdge", "power"]);
 
-/** Bump when sync scope or fingerprints change so alpha worlds re-run. */
-export const PC_COMPENDIUM_SYNC_GENERATION = 3;
+/**
+ * Bump when sync scope, fingerprints, or the source pack's focus/classEdge/
+ * power content change so existing worlds re-run.
+ * 6: 2.0.0-beta4 -- restored WWN Arts (beta3) and Skinshifter Art AEs.
+ */
+export const PC_COMPENDIUM_SYNC_GENERATION = 6;
 
 /** Sole system Item pack used as the sync source of truth. */
 const SYNC_PACK_COLLECTION = `${NS}.abilities-wwn`;
@@ -135,6 +139,13 @@ export function itemShapeFingerprint(item) {
 export function extractPreservedFields(item) {
   if (!item || !SYNC_TYPES.has(item.type)) return null;
   const s = item.system ?? {};
+  // Which skills this item has already granted (flags.wwn.bonusSkillsGranted,
+  // see bonus-skills-shared.mjs) must survive the swap below, or the
+  // replacement item starts with no grant history and re-grants the first
+  // time it's edited again.
+  const bonusSkillsGranted = Array.isArray(item.flags?.wwn?.bonusSkillsGranted)
+    ? [...item.flags.wwn.bonusSkillsGranted]
+    : undefined;
   if (item.type === "focus") {
     const out = {
       ownedLevel: Number(s.ownedLevel) || 1,
@@ -143,6 +154,7 @@ export function extractPreservedFields(item) {
         value: Number(s.internalResource?.value) || 0,
         max: Number(s.internalResource?.max) || 0,
       },
+      bonusSkillsGranted,
     };
     if (s.bonusDice != null && s.bonusDice !== "") {
       out.bonusDice = Number(s.bonusDice);
@@ -159,11 +171,13 @@ export function extractPreservedFields(item) {
       },
       prepared: !!s.prepared,
       isActive: !!s.isActive,
+      installed: !!s.installed,
       internalResource: {
         value: Number(s.internalResource?.value) || 0,
         max: Number(s.internalResource?.max) || 0,
       },
       level: Number(s.level) || 0,
+      bonusSkillsGranted,
     };
   }
   return {
@@ -174,6 +188,7 @@ export function extractPreservedFields(item) {
     attributeGrant: {
       chosen: String(s.attributeGrant?.chosen ?? ""),
     },
+    bonusSkillsGranted,
   };
 }
 
@@ -240,9 +255,16 @@ export function buildReplacementData(packItemObject, preserved) {
       }
       data.system.prepared = preserved.prepared ?? data.system.prepared;
       data.system.isActive = preserved.isActive ?? data.system.isActive;
+      data.system.installed = preserved.installed ?? data.system.installed;
       if (preserved.level != null && Number(preserved.level) > 0) {
         data.system.level = preserved.level;
       }
+    }
+    if (preserved.bonusSkillsGranted) {
+      data.flags = {
+        ...(data.flags ?? {}),
+        wwn: { ...(data.flags?.wwn ?? {}), bonusSkillsGranted: preserved.bonusSkillsGranted },
+      };
     }
   }
   return data;
@@ -427,6 +449,14 @@ async function swapOwnedItem(actor, ownedItem, packObject) {
     const { syncFocusTransferEffects } = await import("../helpers/focus-effects.mjs");
     await syncFocusTransferEffects(created);
   }
+  if (created?.type === "classEdge") {
+    const { syncPowerBonusSkills } = await import("../helpers/power-bonus-skills.mjs");
+    // allowRedirectPrompt: this sync already shows a dialog for a genuinely
+    // unresolved bonus-skill choice elsewhere in this file (the prompt:
+    // true pass in syncPcCompendiumItems) -- a blocked grant deserves the
+    // same one-time chance to redirect rather than being stuck forever.
+    await syncPowerBonusSkills(created, actor, { prompt: false, allowRedirectPrompt: true });
+  }
 
   console.info(
     `WWN | Synced ${ownedItem.type} "${ownedItem.name}" on ${actor.name} from system compendium.`
@@ -466,6 +496,15 @@ export async function syncPcCompendiumItems() {
       await swapOwnedItem(actor, current, packObject);
       swapped++;
       touched.add(actor.id);
+    }
+    if (stale.length) {
+      const { powerNeedsBonusSkillChoice, syncPowerBonusSkills } = await import(
+        "../helpers/power-bonus-skills.mjs"
+      );
+      for (const item of actor.items) {
+        if (item.type !== "classEdge" || !powerNeedsBonusSkillChoice(item)) continue;
+        await syncPowerBonusSkills(item, actor, { prompt: true });
+      }
     }
   }
 

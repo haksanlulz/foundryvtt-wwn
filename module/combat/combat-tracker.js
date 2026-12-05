@@ -105,6 +105,25 @@ export default class WWNCombatTracker extends foundry.applications.sidebar.tabs
     return groups;
   }
 
+  /**
+   * @inheritDoc
+   * Core's own `_onRender` dereferences `this.viewed` without a null-check.
+   * `this.viewed` goes transiently undefined during renders that aren't
+   * triggered by a direct mutation of the currently-viewed combat -- e.g.
+   * another unrelated Combat's active state toggling, or a vetoed
+   * Combatant creation (see preCreateCombatant in wwn.mjs) still cycling
+   * the tracker's refresh bookkeeping. Every WWN override in this file
+   * already guards the same getter with `?.`; this one just never got the
+   * same treatment, so those renders throw `'turn' in undefined` and (since
+   * `_configureRenderParts`/`_prepareTrackerContext` see the same undefined
+   * `viewed` and silently skip the grouped template) the collapsed-side
+   * view reverts to a flat list until the next direct render.
+   */
+  async _onRender(context, options) {
+    if (!this.viewed) return;
+    return super._onRender(context, options);
+  }
+
   /** @inheritDoc */
   _onUpdateInitiative(event) {
     const groupHeader = event.target.closest(".combatant-group-header");
@@ -267,8 +286,6 @@ export default class WWNCombatTracker extends foundry.applications.sidebar.tabs
     if (!combat?.isStarshipEncounter) return;
 
     const { getStarshipCombatState } = await import("./starship/combatant-state.mjs");
-    const { gainCp } = await import("./starship/cp.mjs");
-    const { updateStarshipCombatState } = await import("./starship/combatant-state.mjs");
 
     for (const el of html.querySelectorAll(".combatant")) {
       const id = el.dataset.combatantId;
@@ -278,37 +295,25 @@ export default class WWNCombatTracker extends foundry.applications.sidebar.tabs
 
       const state = getStarshipCombatState(combatant);
       const escapeEntries = Object.entries(state.escape ?? {});
+      const esc = foundry.utils.escapeHTML;
       const escapeText = escapeEntries.length
-        ? escapeEntries.map(([oid, n]) => `${combat.combatants.get(oid)?.name ?? oid}:${n}`).join(", ")
+        ? escapeEntries
+          .map(([oid, n]) => `${esc(combat.combatants.get(oid)?.name ?? oid)}:${esc(String(n))}`)
+          .join(", ")
         : "—";
       const crisisCount = (state.crises ?? []).filter((c) => !c.resolved).length;
+      const cpLabel = esc(game.i18n.localize("WWN.Starship.CP"));
+      const escapeLabel = esc(game.i18n.localize("WWN.Starship.Escape"));
+      const crisesTitle = esc(game.i18n.localize("WWN.Starship.ActiveCrises"));
+      const crisesShort = esc(game.i18n.localize("WWN.Starship.CrisesShort"));
 
       const hud = document.createElement("div");
       hud.className = "wwn-starship-combat-hud";
       hud.innerHTML = `
-        <span class="cp" title="${game.i18n.localize("WWN.Starship.CP")}">CP ${state.cp}</span>
-        <span class="escape" title="${game.i18n.localize("WWN.Starship.Escape")}">${game.i18n.localize("WWN.Starship.Escape")}: ${escapeText}</span>
-        <span class="crises" title="${game.i18n.localize("WWN.Starship.ActiveCrises")}">${game.i18n.localize("WWN.Starship.CrisesShort")}: ${crisisCount}</span>
+        <span class="cp" title="${cpLabel}">CP ${esc(String(state.cp))}</span>
+        <span class="escape" title="${escapeLabel}">${escapeLabel}: ${escapeText}</span>
+        <span class="crises" title="${crisesTitle}">${crisesShort}: ${esc(String(crisisCount))}</span>
       `;
-      if (game.user.isGM) {
-        const plus = document.createElement("a");
-        plus.href = "#";
-        plus.textContent = "+CP";
-        plus.addEventListener("click", async (ev) => {
-          ev.preventDefault();
-          await updateStarshipCombatState(combatant, (s) => gainCp(s, 1));
-          this.render(true);
-        });
-        const minus = document.createElement("a");
-        minus.href = "#";
-        minus.textContent = "−CP";
-        minus.addEventListener("click", async (ev) => {
-          ev.preventDefault();
-          await updateStarshipCombatState(combatant, (s) => gainCp(s, -1));
-          this.render(true);
-        });
-        hud.append(plus, minus);
-      }
       const name = el.querySelector(".token-name") ?? el;
       name.append(hud);
     }
@@ -335,10 +340,12 @@ export default class WWNCombatTracker extends foundry.applications.sidebar.tabs
       if (!combatant || !combatant?.group) continue;
 
       const label = (combatant.group?.name ?? "").replace(/\*$/, "");
-
-      tokenName.style.background = `linear-gradient(90deg, var(--wwn-group-color-${label}, ${label}), transparent)`;
-      tokenName.style.borderRadius = "4px";
-      tokenName.style.padding = "2px";
+      const colorKeys = CONFIG.WWN?.colors ? Object.keys(CONFIG.WWN.colors) : [];
+      if (colorKeys.includes(label)) {
+        tokenName.style.background = `linear-gradient(90deg, var(--wwn-group-color-${label}), transparent)`;
+        tokenName.style.borderRadius = "4px";
+        tokenName.style.padding = "2px";
+      }
 
       if (game.user.isGM) {
         const controls = combatantElement.querySelector(".combatant-controls");
