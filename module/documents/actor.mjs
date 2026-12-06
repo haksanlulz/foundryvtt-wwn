@@ -27,7 +27,7 @@ export class WwnActor extends Actor {
    * @returns {boolean}
    */
   isNew() {
-    if (this.type !== "character") return false;
+    if (!isPc(this)) return false;
     return this.system?.details?.chargen === true;
   }
 

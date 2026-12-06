@@ -1816,6 +1816,7 @@
   "WWN.chargen.error.orderLocked": "This method assigns scores in order.",
   "WWN.chargen.error.swapArray": "The standard array is offered instead of the 14 swap, not alongside it.",
   "WWN.chargen.error.swapOnce": "Only one score may be replaced with 14.",
+  "WWN.chargen.error.staleRoll": "The method changed while the dice were rolling. Those scores were not used; roll again.",
   "WWN.chargen.error.badAbility": "Unknown attribute.",
   "WWN.chargen.error.notAssigned": "Assign a score to that attribute first.",
   "WWN.chargen.error.manualLocked": "Scores follow the chosen method. A GM can lift this with the override button.",
