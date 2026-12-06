@@ -11,6 +11,10 @@ import {
   usesSharedPool,
   hasSceneOrDayCommitment,
   hasActiveCommitment,
+  hasFreeActiveToggle,
+  hasActiveToggle,
+  canToggleActive,
+  usesInstalledField,
   EFFECT_APPLICATION_CHOICES,
 } from "./power-subtypes.mjs";
 import { THEMES } from "./themes.mjs";
@@ -106,7 +110,7 @@ WWN.saveSets = {
 /**
  * Universal header tracker registry. Filtered at render time by setting.
  * mode "positive": full bar is good (HP). mode "negative": rising value is
- * bad (Strain/Alienation/Stress) — bar fills as value rises.
+ * bad (Strain/Alienation/Stress) — bar empties as value approaches max.
  */
 WWN.headerTrackers = [
   { id: "hp", path: "hp", label: "WWN.Tracker.HP", mode: "positive", always: true, ceiling: "max", editableMax: true },
@@ -130,9 +134,6 @@ WWN.skillSetPacks = {
 /** Combat skills are exempt from the skills.floor (Polymath) derivation. */
 WWN.combatSkills = ["stab", "shoot", "punch"];
 
-/** Skill dice options. */
-WWN.skillDice = ["2d6", "3d6kh2", "4d6kh2"];
-
 /* -------------------------------------------- */
 /*  Powers                                      */
 /* -------------------------------------------- */
@@ -147,6 +148,10 @@ WWN.coerceCommitmentOptionsArray = coerceCommitmentOptionsArray;
 WWN.usesSharedPool = usesSharedPool;
 WWN.hasSceneOrDayCommitment = hasSceneOrDayCommitment;
 WWN.hasActiveCommitment = hasActiveCommitment;
+WWN.hasFreeActiveToggle = hasFreeActiveToggle;
+WWN.hasActiveToggle = hasActiveToggle;
+WWN.canToggleActive = canToggleActive;
+WWN.usesInstalledField = usesInstalledField;
 WWN.effectApplicationChoices = EFFECT_APPLICATION_CHOICES;
 /** Commitment choices for power commitmentOptions (shared pool tiers). */
 WWN.commitmentLengths = COMMITMENT_LENGTHS;
@@ -172,6 +177,7 @@ WWN.armorTypes = {
   shield: "WWN.Armor.shield",
 };
 
+/** Schema choices for physical `system.weightless` (`""` = never weightless). */
 WWN.weightlessOptions = {
   "": "WWN.Item.WeightlessNever",
   whenReadied: "WWN.Item.WeightlessReadied",
@@ -198,6 +204,9 @@ WWN.defaultIcons = {
   focus: "icons/svg/eye.svg",
   currency: "icons/svg/coins.svg",
   item: "icons/svg/item-bag.svg",
+  project: "icons/svg/tower.svg",
+  contribution: "icons/svg/card-hand.svg",
+  party: "icons/svg/chest.svg",
 };
 
 /* -------------------------------------------- */
@@ -228,8 +237,9 @@ WWN.currencySets = {
 /* -------------------------------------------- */
 
 WWN.movementRates = {
-  movewwn: [30, 20, 15],
-  movebx: [40, 30, 20],
+  feet: [30, 20, 15],
+  meters: [10, 7, 5],
+  bx: [40, 30, 20],
 };
 
 WWN.xpRates = {
@@ -243,7 +253,6 @@ WWN.xpRates = {
 
 WWN.defaultCollapsedSections = {
   "inventory.containers": true,
-  "inventory.currency": true,
 };
 
 WWN.themes = THEMES;
@@ -285,11 +294,8 @@ WWN.encumbLocation = {
   other: "WWN.items.other",
 };
 
-WWN.weightless = {
-  never: "WWN.items.WeightlessNever",
-  whenReadied: "WWN.items.WeightlessReadied",
-  whenStowed: "WWN.items.WeightlessStowed",
-};
+/** @deprecated Prefer weightlessOptions; kept as an alias for older templates/hooks. */
+WWN.weightless = WWN.weightlessOptions;
 
 WWN.armor = {
   unarmored: "WWN.armor.unarmored",
@@ -394,4 +400,48 @@ WWN.assetMagic = {
   low: "WWN.asset.magicLow",
   medium: "WWN.asset.magicMedium",
   high: "WWN.asset.magicHigh",
+};
+
+/* -------------------------------------------- */
+/*  Project (Magical Working / Changing the World)                */
+/* -------------------------------------------- */
+
+/** Which rulebook's Project tracking rules apply. */
+WWN.projectGameLines = {
+  wwn: "WWN.project.gameLineWwn",
+  godbound: "WWN.project.gameLineGodbound",
+};
+
+WWN.projectStatuses = {
+  planning: "WWN.project.statusPlanning",
+  inProgress: "WWN.project.statusInProgress",
+  maintained: "WWN.project.statusMaintained",
+  complete: "WWN.project.statusComplete",
+  lapsed: "WWN.project.statusLapsed",
+};
+
+/** WWN Building Magical Workings area multipliers (rulebook pp.90-92). */
+WWN.wwnProjectAreas = {
+  room: "WWN.project.areaRoom",
+  building: "WWN.project.areaBuilding",
+  village: "WWN.project.areaVillage",
+  city: "WWN.project.areaCity",
+  region: "WWN.project.areaRegion",
+};
+
+/** Godbound Changing the World scope tiers/base points (rulebook pp.126-130). */
+WWN.godboundProjectScopes = {
+  village: "WWN.project.scopeVillage",
+  city: "WWN.project.scopeCity",
+  region: "WWN.project.scopeRegion",
+  nation: "WWN.project.scopeNation",
+  realm: "WWN.project.scopeRealm",
+};
+
+/** Godbound Changing the World magnitude multipliers (rulebook pp.126-130). */
+WWN.godboundProjectMagnitudes = {
+  1: "WWN.project.magnitudePlausible",
+  2: "WWN.project.magnitudeImprobable",
+  4: "WWN.project.magnitudeImpossible",
+  8: "WWN.project.magnitudeImpossibleVast",
 };

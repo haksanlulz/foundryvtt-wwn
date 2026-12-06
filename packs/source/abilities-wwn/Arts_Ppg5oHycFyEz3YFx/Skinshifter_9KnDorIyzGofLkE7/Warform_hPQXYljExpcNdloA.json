@@ -1,0 +1,74 @@
+{
+  "folder": "9KnDorIyzGofLkE7",
+  "name": "Warform",
+  "type": "power",
+  "img": "systems/wwn/assets/icons/powers/skinshifter-art.png",
+  "system": {
+    "subType": "art",
+    "description": "<p>You gain a flat +2 bonus to all melee hit rolls in this shape and can use your form hit bonus even in a humanoid body. This shape is blatantly martial in appearance, however, and cannot pass as anything harmless or wholly human.</p>",
+    "source": "Skinshifter",
+    "resourceName": "Effort",
+    "commitmentOptions": [
+      {
+        "cost": 0,
+        "length": "active",
+        "note": ""
+      }
+    ],
+    "poolCommitted": {
+      "none": 0,
+      "active": 0,
+      "scene": 0,
+      "day": 0
+    },
+    "internalResource": {
+      "value": 0,
+      "max": 0
+    },
+    "internalResourceLength": "scene",
+    "activation": {
+      "roll": "",
+      "rollType": "result",
+      "rollTarget": 0,
+      "save": "",
+      "range": "",
+      "duration": ""
+    }
+  },
+  "effects": [
+    {
+      "_id": "hPQXMelee0000001",
+      "type": "base",
+      "name": "Warform",
+      "img": "systems/wwn/assets/icons/powers/skinshifter-art.png",
+      "transfer": true,
+      "disabled": true,
+      "system": {
+        "changes": [
+          { "key": "system.combat.meleeAttack", "type": "add", "value": 2, "phase": "final" }
+        ]
+      },
+      "flags": {},
+      "_key": "!items.effects!hPQXYljExpcNdloA.hPQXMelee0000001"
+    }
+  ],
+  "flags": {
+    "core": {
+      "sourceId": "Compendium.wwn.abilities-wwn.hPQXYljExpcNdloA"
+    }
+  },
+  "_stats": {
+    "systemId": "wwn",
+    "systemVersion": null,
+    "coreVersion": null,
+    "createdTime": null,
+    "modifiedTime": null,
+    "lastModifiedBy": null
+  },
+  "_id": "hPQXYljExpcNdloA",
+  "sort": 0,
+  "ownership": {
+    "default": 0
+  },
+  "_key": "!items!hPQXYljExpcNdloA"
+}

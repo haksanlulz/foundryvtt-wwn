@@ -1,89 +1,434 @@
 /* Modern chat card shell (createCardMessage / createRollMessage / createNoticeMessage) */
 
+.chat-message.themed {
+  color-scheme: var(--color-scheme);
+  color: var(--wwn-text, var(--color-text-primary));
+  background: var(--wwn-bg-solid);
+  border-color: var(--wwn-border-theme, var(--wwn-border));
+
+  .message-header {
+    color: var(--wwn-text-muted, var(--wwn-text));
+  }
+
+  .message-header .message-sender {
+    color: var(--wwn-text, var(--color-text-primary));
+  }
+}
+
+/* Keep GM-whisper/blind messages visually distinct from public ones,
+   mirroring vanilla Foundry's own whisper/blind treatment (a differently
+   tinted background + border) instead of flattening every message to the
+   same look. Token-driven so it holds under every theme. */
+.chat-message.themed.whisper,
+.chat-message.themed.blind {
+  background: color-mix(in srgb, var(--wwn-bg-solid) 65%, var(--wwn-border-theme) 35%);
+  border-color: var(--wwn-border-theme);
+}
+
+.chat-message.themed.blind {
+  border-style: dashed;
+}
+
 .wwn-chat-card {
   padding: 4px;
+  color: var(--wwn-text, var(--color-text-primary));
+  background: transparent;
+
+  .wwn-chat-header {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-bottom: 4px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--wwn-border-theme, var(--wwn-border, #999));
+  }
+
+  .wwn-chat-img {
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--wwn-border-theme, var(--wwn-border, #999));
+    border-radius: 3px;
+    flex: 0 0 auto;
+  }
+
+  .wwn-chat-titles {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .wwn-chat-title {
+    font-size: 16px;
+    font-weight: bold;
+    overflow-wrap: break-word;
+  }
+
+  .wwn-chat-subtitle,
+  .wwn-chat-meta,
+  .wwn-chat-footer {
+    font-size: 14px;
+    color: var(--wwn-text-muted, var(--color-text-secondary));
+  }
+
+  .wwn-chat-breakdown {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .wwn-chat-hint {
+    cursor: help;
+    opacity: 0.9;
+    font-size: 0.85em;
+  }
+
+  .wwn-chat-notice {
+    opacity: 0.9;
+  }
+
+  .wwn-chat-outcome {
+    margin: 6px 0 4px;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1.3;
+
+    &--hit {
+      color: var(--wwn-success, #2d5a27);
+    }
+
+    &--miss {
+      color: var(--wwn-failure, #8b2a2a);
+    }
+
+    &--trauma {
+      color: var(--wwn-failure, #8b2a2a);
+    }
+  }
+
+  .wwn-chat-desc {
+    font-size: 13px;
+  }
+
+  .wwn-chat-desc-drawer {
+    margin-top: 6px;
+    padding-top: 4px;
+    border-top: 1px solid var(--wwn-border-soft, var(--wwn-border, #ccc));
+
+    .wwn-chat-desc-toggle {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      width: 100%;
+      margin: 0;
+      padding: 0.15rem 0;
+      background: none;
+      border: none;
+      box-shadow: none;
+      color: var(--wwn-text, var(--color-text-primary));
+      font: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1.3;
+      text-align: left;
+      cursor: pointer;
+
+      .wwn-caret {
+        flex: 0 0 auto;
+        transition: transform 0.15s ease;
+      }
+    }
+
+    .wwn-chat-desc-body {
+      display: grid;
+      grid-template-rows: 1fr;
+      transition: grid-template-rows 200ms ease;
+
+      > .wwn-chat-desc {
+        overflow: hidden;
+        min-height: 0;
+        padding-top: 0.25rem;
+      }
+    }
+
+    &.collapsed {
+      .wwn-caret {
+        transform: rotate(-90deg);
+      }
+
+      .wwn-chat-desc-body {
+        grid-template-rows: 0fr;
+      }
+    }
+  }
+
+  .wwn-chat-actions {
+    margin-top: 6px;
+    padding-top: 4px;
+    border-top: 1px solid var(--wwn-border-soft, var(--wwn-border, #ccc));
+
+    > button {
+      width: 100%;
+      margin: 2px 0;
+      background: var(--wwn-input-bg, transparent);
+      border-color: var(--wwn-border-theme, var(--wwn-border));
+      color: var(--wwn-text, var(--color-text-primary));
+    }
+  }
+
+  .wwn-chat-apply-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 4px;
+    font-size: 12px;
+
+    button {
+      width: auto;
+      min-width: 1.75rem;
+      margin: 0;
+      padding: 1px 6px;
+      font-size: 11px;
+      line-height: 1.4;
+      background: var(--wwn-input-bg, transparent);
+      border-color: var(--wwn-border-theme, var(--wwn-border));
+      color: var(--wwn-text, var(--color-text-primary));
+    }
+  }
+
+  .wwn-chat-apply-spacer {
+    flex: 1;
+  }
+
+  .wwn-chat-apply-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 2px 0;
+
+    button {
+      width: auto;
+      margin: 0;
+      background: var(--wwn-input-bg, transparent);
+      border-color: var(--wwn-border-theme, var(--wwn-border));
+      color: var(--wwn-text, var(--color-text-primary));
+    }
+  }
+
+  .wwn-chat-apply-main {
+    flex: 1;
+    text-align: left;
+  }
+
+  .wwn-chat-trauma {
+    color: var(--wwn-failure, #8b2a2a);
+  }
+
+  button.active {
+    font-weight: bold;
+  }
+
+  &.wwn-heal-mode {
+    .wwn-chat-actions button[data-action="toggleHeal"] {
+      font-weight: bold;
+    }
+
+    button[data-action="applyRow"],
+    button[data-action="applyStraight"] {
+      border-color: var(--wwn-success, #2d5a27);
+      color: var(--wwn-success, #2d5a27);
+    }
+  }
+
+  .wwn-chat-lead {
+    margin-bottom: 4px;
+  }
+
+  .wwn-chat-outcome {
+    margin: 6px 0 4px;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1.3;
+
+    &--hit {
+      color: var(--wwn-success, #2d5a27);
+    }
+
+    &--miss {
+      color: var(--wwn-failure, #8b2a2a);
+    }
+  }
+
+  .wwn-chat-rolls {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: auto;
+  }
+
+  .wwn-chat-roll.dice-roll {
+    display: table-row-group;
+    margin: 0;
+  }
+
+  .wwn-chat-roll {
+    .wwn-chat-roll-summary {
+      font-size: 14px;
+      line-height: 1.3;
+    }
+
+    .wwn-chat-roll-label-cell {
+      width: 100%;
+    }
+
+    .wwn-chat-roll-label {
+      font-weight: 600;
+      color: var(--wwn-text, var(--color-text-primary));
+    }
+
+    .wwn-chat-roll-label--struck {
+      text-decoration: line-through;
+    }
+
+    .wwn-chat-roll-detail {
+      color: var(--wwn-text-muted, var(--color-text-secondary));
+      white-space: nowrap;
+      padding-left: 0.5rem;
+    }
+
+    .wwn-chat-roll-message {
+      color: var(--wwn-text-muted, var(--color-text-secondary));
+      font-weight: 400;
+      padding-left: 0.5rem;
+    }
+
+    .wwn-chat-roll-total-cell {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 0.25rem;
+      white-space: nowrap;
+      padding-left: 0.5rem;
+    }
+
+    .wwn-chat-roll-total {
+      font-weight: 700;
+      min-width: 1.75rem;
+      text-align: right;
+      color: var(--wwn-text, var(--color-text-primary));
+    }
+
+    .wwn-chat-roll-tooltip td {
+      padding: 0;
+    }
+
+    .dice-formula,
+    .dice-total {
+      display: none;
+    }
+  }
+
+  .treasure-list {
+    padding: 0;
+    list-style: none;
+    margin: 0;
+
+    .treasure {
+      line-height: 36px;
+
+      img {
+        flex: 0 0 36px;
+        border: none;
+      }
+
+      div {
+        text-indent: 10px;
+        font-size: 14px;
+        font-weight: bold;
+      }
+    }
+
+    .sub {
+      padding-left: 25px;
+      line-height: 28px;
+
+      img {
+        flex: 0 0 28px;
+        border: none;
+      }
+
+      div {
+        text-indent: 10px;
+        font-size: 14px;
+      }
+    }
+  }
+
+  .wwn-chat-notice-list {
+    margin: 0;
+    padding-left: 1.25em;
+  }
+
+  .wwn-chat-save-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 6px;
+
+    button {
+      width: 100%;
+      margin: 0;
+      background: var(--wwn-input-bg, transparent);
+      border-color: var(--wwn-border-theme, var(--wwn-border));
+      color: var(--wwn-text, var(--color-text-primary));
+    }
+
+    button[data-group="successful"] {
+      background: #2d5a27;
+      border-color: #3a7233;
+      color: #fff;
+    }
+
+    button[data-group="failed"] {
+      background: #8b2a2a;
+      border-color: #a83232;
+      color: #fff;
+    }
+  }
+
+  .wwn-chat-save-group {
+    margin: 6px 0;
+    border: 1px solid var(--wwn-border-soft, var(--wwn-border, #ccc));
+    border-radius: 4px;
+    overflow: hidden;
+  }
+
+  .wwn-chat-save-group-header {
+    padding: 4px 8px;
+    font-weight: bold;
+    border-bottom: 1px solid var(--wwn-border-soft, var(--wwn-border, #ccc));
+    background: var(--wwn-input-bg, transparent);
+  }
+
+  .wwn-chat-save-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .wwn-chat-save-item {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    padding: 4px 8px;
+  }
+
+  .wwn-chat-save-name {
+    font-weight: bold;
+  }
+
+  .wwn-chat-save-detail {
+    opacity: 0.8;
+  }
 }
-.wwn-chat-card .wwn-chat-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--wwn-border, #999);
-}
-.wwn-chat-card .wwn-chat-img {
-  width: 32px;
-  height: 32px;
-  border: 1px solid var(--wwn-border, #999);
-  border-radius: 3px;
-  flex: 0 0 auto;
-}
-.wwn-chat-card .wwn-chat-titles {
-  flex: 1;
-  min-width: 0;
-}
-.wwn-chat-card .wwn-chat-title {
-  font-weight: bold;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.wwn-chat-card .wwn-chat-subtitle,
-.wwn-chat-card .wwn-chat-meta,
-.wwn-chat-card .wwn-chat-footer {
-  font-size: 12px;
-  opacity: 0.75;
-}
-.wwn-chat-card .wwn-chat-desc {
-  font-size: 13px;
-}
-.wwn-chat-card .wwn-chat-actions {
-  margin-top: 6px;
-  padding-top: 4px;
-  border-top: 1px solid var(--wwn-border, #ccc);
-}
-.wwn-chat-card .wwn-chat-actions > button {
-  width: 100%;
-  margin: 2px 0;
-}
-.wwn-chat-card .wwn-chat-apply-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-bottom: 4px;
-  font-size: 12px;
-}
-.wwn-chat-card .wwn-chat-apply-spacer {
-  flex: 1;
-}
-.wwn-chat-card .wwn-chat-apply-toolbar button {
-  width: auto;
-  min-width: 1.75rem;
-  margin: 0;
-  padding: 1px 6px;
-  font-size: 11px;
-  line-height: 1.4;
-}
-.wwn-chat-card .wwn-chat-apply-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin: 2px 0;
-}
-.wwn-chat-card .wwn-chat-apply-row button {
-  width: auto;
-  margin: 0;
-}
-.wwn-chat-card .wwn-chat-apply-main {
-  flex: 1;
-  text-align: left;
-}
-.wwn-chat-card .wwn-chat-trauma {
-  color: var(--wwn-failure, #8b2a2a);
-}
-.wwn-chat-card button.active {
-  font-weight: bold;
-}
+
 .wwn-badge {
   display: inline-block;
   padding: 1px 6px;
@@ -91,60 +436,21 @@
   font-size: 11px;
   font-weight: bold;
   flex: 0 0 auto;
-}
-.wwn-badge--hit {
-  background: #2d5a27;
-  color: #fff;
-}
-.wwn-badge--miss {
-  background: #8b2a2a;
-  color: #fff;
-}
-.wwn-badge--warn {
-  background: #8a6d1d;
-  color: #fff;
-}
-.wwn-chat-card.wwn-heal-mode .wwn-chat-actions button[data-action="toggleHeal"] {
-  font-weight: bold;
-}
-.wwn-chat-card.wwn-heal-mode button[data-action="applyRow"],
-.wwn-chat-card.wwn-heal-mode button[data-action="applyStraight"] {
-  border-color: #2d5a27;
-  color: #2d5a27;
-}
 
-.wwn-chat-card .treasure-list {
-  padding: 0;
-  list-style: none;
-  margin: 0;
-}
-.wwn-chat-card .treasure-list .treasure {
-  line-height: 36px;
-}
-.wwn-chat-card .treasure-list .treasure img {
-  flex: 0 0 36px;
-  border: none;
-}
-.wwn-chat-card .treasure-list .treasure div {
-  text-indent: 10px;
-  font-size: 14px;
-  font-weight: bold;
-}
-.wwn-chat-card .treasure-list .sub {
-  padding-left: 25px;
-  line-height: 28px;
-}
-.wwn-chat-card .treasure-list .sub img {
-  flex: 0 0 28px;
-  border: none;
-}
-.wwn-chat-card .treasure-list .sub div {
-  text-indent: 10px;
-  font-size: 14px;
-}
-.wwn-chat-card .wwn-chat-notice-list {
-  margin: 0;
-  padding-left: 1.25em;
+  &--hit {
+    background: #2d5a27;
+    color: #fff;
+  }
+
+  &--miss {
+    background: #8b2a2a;
+    color: #fff;
+  }
+
+  &--warn {
+    background: #8a6d1d;
+    color: #fff;
+  }
 }
 
 /* Godbound damage conversion block, injected into weapon/asset attack chat cards */
@@ -157,6 +463,7 @@
   width: 100%;
   box-sizing: border-box;
 }
+
 .godbound-details {
   display: flex;
   flex-direction: column;
@@ -164,16 +471,18 @@
   align-items: center;
   width: 100%;
 }
+
 .godbound-label {
   font-size: 0.9em;
-  color: #666;
+  color: var(--wwn-text-muted, var(--color-text-secondary));
 }
+
 .godbound-values {
   font-family: "Roboto Mono", monospace;
   font-size: 0.9em;
-  color: #333;
+  color: var(--wwn-text, var(--color-text-primary));
   padding: 2px 8px;
-  background: rgba(0, 0, 0, 0.03);
+  background: var(--wwn-panel-bg, rgba(0, 0, 0, 0.03));
   border-radius: 3px;
   display: inline-block;
   margin: 0 auto;

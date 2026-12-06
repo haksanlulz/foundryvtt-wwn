@@ -1,13 +1,37 @@
-import { RollParts, resolveSkillDiceFormula, skillDiceCount } from "./roll-parts.mjs";
+import { RollParts, BASE_SKILL_DICE_COUNT } from "./roll-parts.mjs";
 import { WwnRoll, WwnAttackRoll, WwnSkillRoll, WwnDamageRoll } from "./rolls.mjs";
 import { showWwnDialog, rollButton, cancelButton } from "../applications/wwn-dialog.mjs";
+import { skillRollAbilityChoices, parseRollDialogResult } from "./roll-prompt.mjs";
 import { createRollMessage, createCardMessage } from "../chat/chat-card.mjs";
+import { enrichItemDescription } from "../chat/item-description.mjs";
+import { formatShockAcDetail, formatAttackAcDetail, formatTraumaDetail, buildNoShockRollRow } from "../chat/roll-rows.mjs";
 import { hitDiceRollFormula } from "../derivations/hit-dice.mjs";
 import { getFocusSkillDiceBonus } from "../helpers/focus-skill-dice.mjs";
+import { skillSlugOf } from "../helpers/skill-set.mjs";
 import { spendAttackAmmo } from "../helpers/ammo.mjs";
+import { spendWeaponCounter, tracksWeaponCounter } from "../helpers/weapon-counter.mjs";
 import { isPc, isNpc } from "../helpers/actor-types.mjs";
 import { isTruthyAeFlag } from "../helpers/combat-ae-flags.mjs";
-import { resolveWeaponTlGate, traumaDieFormula } from "../helpers/weapon-tl.mjs";
+import { resolveWeaponTlGate, traumaDieFormula, isUnarmedWeapon, combatModeMods, unarmedMeleeShockFromAe } from "../helpers/weapon-tl.mjs";
+import {
+  isShockImmuneTarget,
+  resolvePowerArmorTraumaGate,
+} from "../helpers/power-armor-derive.mjs";
+import { resolveTargetAcForAttack } from "../helpers/attack-ac.mjs";
+import {
+  naturalAttackDie,
+  resolveAttackHit,
+  buildAttackNotices,
+  buildAttackApplyRows,
+  applyShockFloor,
+  skillLevelWithCb,
+  traumaticDamage,
+  effectiveShockCompareAc,
+  shouldShowShockRow,
+  shouldEmitNoShockPlaceholder,
+  hasBaseShockDamage,
+  resolveChatAttackTarget,
+} from "../helpers/attack-outcome.mjs";
 import {
   shouldMissAfterFirstMeleeHit,
   appendAttackedThisTurn,
@@ -30,17 +54,16 @@ export class WwnDice {
    * Standard situational-modifier prompt.
    * @returns {Promise<{modifier: number}|null>} null = cancelled
    */
-  static async promptModifier({ title, skipDialog = false } = {}) {
-    if (skipDialog) return { modifier: 0 };
+  static async promptModifier({ title, skipDialog = false, abilities = null, defaultAbilityKey = null } = {}) {
+    if (skipDialog) return { modifier: 0, abilityKey: defaultAbilityKey };
     const result = await showWwnDialog({
       modifier: "roll-options",
       title,
       template: "systems/wwn/templates/dialog/roll-options.hbs",
-      context: {},
+      context: { abilities },
       buttons: [rollButton(), cancelButton()],
     });
-    if (!result || result === "cancel") return null;
-    return { modifier: Number(result.modifier) || 0 };
+    return parseRollDialogResult(result, { defaultAbilityKey });
   }
 
   /* -------------------------------------------- */
@@ -73,7 +96,10 @@ export class WwnDice {
         type: success ? "hit" : "miss",
       },
       bodyTemplate: "systems/wwn/templates/chat/simple-roll.hbs",
-      context: { breakdown: parts.breakdown() },
+      rollMeta: [{
+        label: game.i18n.localize("WWN.Roll.Formula"),
+        breakdown: parts.breakdown(),
+      }],
     });
   }
 
@@ -107,37 +133,42 @@ export class WwnDice {
         type: success ? "hit" : "miss",
       },
       bodyTemplate: "systems/wwn/templates/chat/simple-roll.hbs",
-      context: { breakdown: parts.breakdown() },
+      rollMeta: [{
+        label: game.i18n.localize("WWN.Roll.Formula"),
+        breakdown: parts.breakdown(),
+      }],
     });
   }
 
   /** Effective skill level honoring the AE skill floor (non-combat only). */
   static effectiveSkillLevel(actor, skill) {
     const owned = skill.system.ownedLevel ?? -1;
-    const slug = skill.system.slug || skill.name.slugify({ strict: true }).replace(/-/g, "");
+    const slug = skillSlugOf(skill);
     if (CONFIG.WWN.combatSkills.includes(slug)) return owned;
     const floor = actor.system.skills?.floor ?? -1;
     return Math.max(owned, floor);
   }
 
   static async rollSkill(actor, skill, { skipDialog = false, abilityKey = null, title = null } = {}) {
-    abilityKey ??= skill.system.score ?? "int";
-    const ability = actor.system.abilities?.[abilityKey];
+    const defaultKey = abilityKey ?? skill.system.score ?? "int";
     const rollTitle = title ?? game.i18n.format("WWN.Roll.SkillTitle", { skill: skill.name });
     const prompt = await this.promptModifier({
       title: rollTitle,
       skipDialog,
+      abilities: skillRollAbilityChoices(actor, defaultKey),
+      defaultAbilityKey: defaultKey,
     });
     if (!prompt) return;
+    abilityKey = prompt.abilityKey ?? defaultKey;
+    const ability = actor.system.abilities?.[abilityKey];
 
-    const slug = skill.system.slug || "";
+    const slug = skillSlugOf(skill);
     const parts = new RollParts();
     const { extraDice, dropLowest } = getFocusSkillDiceBonus(actor, slug);
     if (extraDice > 0) {
-      const totalDice = skillDiceCount(skill.system.skillDice) + extraDice;
-      parts.add(`${totalDice}d6dl${dropLowest}`, game.i18n.localize("WWN.Roll.SkillDice"));
+      parts.add(`${BASE_SKILL_DICE_COUNT + extraDice}d6dl${dropLowest}`, game.i18n.localize("WWN.Roll.SkillDice"));
     } else {
-      parts.add(resolveSkillDiceFormula(skill.system.skillDice), game.i18n.localize("WWN.Roll.SkillDice"));
+      parts.add(`${BASE_SKILL_DICE_COUNT}d6`, game.i18n.localize("WWN.Roll.SkillDice"));
     }
     parts.add(this.effectiveSkillLevel(actor, skill), skill.name);
     parts.add(ability?.mod ?? 0, game.i18n.localize(CONFIG.WWN.abilityAbbreviations[abilityKey] ?? abilityKey));
@@ -156,7 +187,10 @@ export class WwnDice {
       img: skill.img,
       title: rollTitle,
       bodyTemplate: "systems/wwn/templates/chat/simple-roll.hbs",
-      context: { breakdown: parts.breakdown() },
+      rollMeta: [{
+        label: game.i18n.localize("WWN.Roll.Formula"),
+        breakdown: parts.breakdown(),
+      }],
     });
   }
 
@@ -173,27 +207,27 @@ export class WwnDice {
 
   /**
    * Whether shock damage applies on a miss against the given target (WWN melee shock rule).
+   * Prefer `options.effectiveTargetAc` when the attack already resolved AC with armor ignore.
    * @param {Actor} attacker
    * @param {Actor} targetActor
    * @param {Item} weapon
    * @param {string} attackKind
+   * @param {{ effectiveTargetAc?: number|null }} [options]
    * @returns {{ applies: boolean, effectiveTargetAc: number, threshold: number }}
    */
-  static shockAppliesOnMiss(attacker, targetActor, weapon, attackKind) {
+  static shockAppliesOnMiss(attacker, targetActor, weapon, attackKind, options = {}) {
     const threshold = weapon.system.shockAcValue ?? weapon.system.shock?.ac ?? 0;
-    if (attackKind !== "melee" || !weapon.system.shock?.damage) {
+    if (attackKind !== "melee" || !hasBaseShockDamage(weapon.system.shock?.damage)) {
       return { applies: false, effectiveTargetAc: 0, threshold };
     }
-    if (targetActor.system.combat?.immuneToShock) {
+    if (isShockImmuneTarget(targetActor)) {
       return { applies: false, effectiveTargetAc: 0, threshold };
     }
     const { blocked } = resolveWeaponTlGate(attacker, targetActor, weapon, attackKind);
     if (blocked) {
       return { applies: false, effectiveTargetAc: 0, threshold };
     }
-    const effectiveTargetAc = attacker.system.combat?.treatAllMeleeAsAcTen
-      ? 10
-      : (targetActor.system.combat?.ac?.melee?.value ?? 10);
+    const effectiveTargetAc = effectiveShockCompareAc(attacker, targetActor, options.effectiveTargetAc);
     return {
       applies: effectiveTargetAc <= threshold,
       effectiveTargetAc,
@@ -229,7 +263,7 @@ export class WwnDice {
   static #focusMissDamageFormula(actor, weapon, attackKind) {
     const combat = actor.system.combat ?? {};
     const skill = weapon.system.linkedSkill;
-    const skillSlug = skill?.system?.slug || String(skill?.name ?? "").toLowerCase().replace(/[^a-z]/g, "");
+    const skillSlug = skillSlugOf(skill);
     const isPunch = skillSlug === "punch" || /unarmed|fist|punch/i.test(weapon.name ?? "");
     if (isPunch && combat.punchMissDamage) return String(combat.punchMissDamage);
     if (attackKind === "melee" && combat.meleeMissDamage) return String(combat.meleeMissDamage);
@@ -247,27 +281,32 @@ export class WwnDice {
   static async #recordCombatAttackFlags(attacker, defender, attackKind, hit) {
     const combat = game.combat;
     if (!combat) return;
-    const attackerC =
-      combat.getCombatantByActor?.(attacker.id) ??
-      combat.combatants?.find((c) => c.actorId === attacker.id);
-    if (attackerC) {
-      const prev = attackerC.getFlag("wwn", "attackedThisTurn") ?? [];
-      const next = appendAttackedThisTurn(prev, defender.id);
-      await attackerC.setFlag("wwn", "attackedThisTurn", next);
-    }
-    if (attackKind === "melee" && hit && isTruthyAeFlag(defender.system.combat?.missAfterFirstMeleeHit)) {
-      const defenderC =
-        combat.getCombatantByActor?.(defender.id) ??
-        combat.combatants?.find((c) => c.actorId === defender.id);
-      if (defenderC) {
-        const stored = defenderC.getFlag("wwn", "meleeHitThisRound");
-        if (!stored?.attackerId || Number(stored.round) !== Number(combat.round)) {
-          await defenderC.setFlag("wwn", "meleeHitThisRound", {
-            attackerId: attacker.id,
-            round: combat.round,
-          });
+    try {
+      const attackerC =
+        combat.getCombatantsByActor?.(attacker.id)?.[0] ??
+        combat.combatants?.find((c) => c.actorId === attacker.id);
+      if (attackerC) {
+        const prev = attackerC.getFlag("wwn", "attackedThisTurn") ?? [];
+        const next = appendAttackedThisTurn(prev, defender.id);
+        await attackerC.setFlag("wwn", "attackedThisTurn", next);
+      }
+      if (attackKind === "melee" && hit && isTruthyAeFlag(defender.system.combat?.missAfterFirstMeleeHit)) {
+        const defenderC =
+          combat.getCombatantsByActor?.(defender.id)?.[0] ??
+          combat.combatants?.find((c) => c.actorId === defender.id);
+        if (defenderC) {
+          const stored = defenderC.getFlag("wwn", "meleeHitThisRound");
+          if (!stored?.attackerId || Number(stored.round) !== Number(combat.round)) {
+            await defenderC.setFlag("wwn", "meleeHitThisRound", {
+              attackerId: attacker.id,
+              round: combat.round,
+            });
+          }
         }
       }
+    } catch (err) {
+      // Combatant flag updates require ownership; never abort the attack chat card.
+      console.warn("WWN | Failed to record combat attack flags", err);
     }
   }
 
@@ -283,24 +322,45 @@ export class WwnDice {
     const abilityKey = weapon.system.score ?? "str";
     const abilityMod = system.abilities?.[abilityKey]?.mod ?? 0;
     const abilityLabel = game.i18n.localize(CONFIG.WWN.abilityAbbreviations[abilityKey] ?? abilityKey);
+    const rollData = actor.getRollData?.() ?? {};
 
     const attack = new RollParts().add("1d20", game.i18n.localize("WWN.Roll.Die"));
     attack.add(combat.ab ?? 0, game.i18n.localize("WWN.Roll.AttackBonus"));
     attack.add(combat.allAttack ?? 0, game.i18n.localize("WWN.Effects.AttackAll"));
-    attack.add(isMelee ? combat.meleeAttack ?? 0 : combat.rangeAttack ?? 0,
-      game.i18n.localize(isMelee ? "WWN.Effects.AttackMelee" : "WWN.Effects.AttackRanged"));
+    const { applyMeleeCombatAe, attack: modeAttack, damage: modeDamage, shock: modeShock } = combatModeMods(
+      combat,
+      weapon,
+      attackKind,
+    );
+    attack.add(
+      modeAttack,
+      game.i18n.localize(applyMeleeCombatAe ? "WWN.Effects.AttackMelee" : "WWN.Effects.AttackRanged"),
+    );
     if (isPc(actor)) {
       attack.add(abilityMod, abilityLabel);
-      const skillLevel = skill ? this.effectiveSkillLevel(actor, skill) : -2;
+      const tags = weapon.system.tags ?? [];
+      const skillLevel = skillLevelWithCb(
+        skill ? this.effectiveSkillLevel(actor, skill) : -2,
+        tags,
+      );
       attack.add(skillLevel, skill?.name ?? game.i18n.localize("WWN.Roll.Unskilled"));
-    } else {
-      attack.add(system.skill ?? 0, game.i18n.localize("WWN.Roll.NpcSkill"));
     }
+    // NPCs deliberately add nothing here. `system.skill` is the creature's
+    // bonus for SKILL CHECKS only -- WWN p.283: "Skill is the creature's total
+    // Skill bonus for any skill checks it makes" -- and a stat block's Atk
+    // already bakes in everything else. SWN p.195 is explicit: "Atk is the
+    // NPC's attack bonus. For the sake of simplicity, this includes any
+    // attribute modifiers, skill bonus, or other extra lethality that the NPC
+    // might have earned." Adding system.skill to the hit roll (as this branch
+    // did from 2.0.0-alpha1 through beta3) double-counted it, giving every
+    // stock monster a silent +1..+3 to hit. The legitimate consumers of the
+    // field are rollNpcSkill below and the starship department checks in
+    // helpers/starship-rolls.mjs.
     attack.add(weapon.system.bonusValue ?? weapon.system.bonus ?? 0, game.i18n.localize("WWN.Roll.WeaponBonus"));
     if (burst) attack.add(2, game.i18n.localize("WWN.Roll.Burst"));
     attack.add(modifier, game.i18n.localize("WWN.Roll.Situational"));
 
-    const damage = new RollParts().add(
+    const damage = new RollParts(rollData).add(
       weapon.system.damage || "1d6",
       game.i18n.localize("WWN.Roll.WeaponDamage")
     );
@@ -310,41 +370,55 @@ export class WwnDice {
     }
     if (isPc(actor)) {
       damage.add(abilityMod, abilityLabel);
-      if (weapon.system.skillDamage && skill) {
-        damage.add(this.effectiveSkillLevel(actor, skill), skill.name);
-      }
     }
     const npcBonus = this.#npcDamageBonus(actor);
     if (npcBonus) damage.add(npcBonus, game.i18n.localize("WWN.Npc.DamageBonus"));
     if (combat.allDamage) {
       damage.add(
-        this.#resolveCombatFormula(combat.allDamage, actor.getRollData()),
+        this.#resolveCombatFormula(combat.allDamage, rollData),
         game.i18n.localize("WWN.Effects.DamageAll")
       );
     }
-    const modeDamage = isMelee ? combat.meleeDamage : combat.rangeDamage;
     if (modeDamage) {
       damage.add(
-        this.#resolveCombatFormula(modeDamage, actor.getRollData()),
-        game.i18n.localize(isMelee ? "WWN.Effects.DamageMelee" : "WWN.Effects.DamageRanged")
+        this.#resolveCombatFormula(modeDamage, rollData),
+        game.i18n.localize(applyMeleeCombatAe ? "WWN.Effects.DamageMelee" : "WWN.Effects.DamageRanged")
       );
     }
     if (burst) damage.add(2, game.i18n.localize("WWN.Roll.Burst"));
 
     let shock = null;
     const shockBase = weapon.system.shock?.damage;
-    if (shockBase) {
-      shock = new RollParts().add(shockBase, game.i18n.localize("WWN.Roll.ShockBase"));
+    if (hasBaseShockDamage(shockBase)) {
+      shock = new RollParts(rollData).add(shockBase, game.i18n.localize("WWN.Roll.ShockBase"));
       const shockDamageMod = weapon.system.shock?.damageMod;
       if (shockDamageMod !== null && shockDamageMod !== undefined && shockDamageMod !== "" && shockDamageMod !== 0) {
         shock.add(shockDamageMod, game.i18n.localize("WWN.Effects.Item.ShockDamageMod"));
       }
       if (isPc(actor)) shock.add(abilityMod, abilityLabel);
       if (npcBonus) shock.add(npcBonus, game.i18n.localize("WWN.Npc.DamageBonus"));
-      if (combat.allShock) shock.add(combat.allShock, game.i18n.localize("WWN.Effects.ShockAll"));
-      const modeShock = isMelee ? combat.meleeShock : combat.rangeShock;
+      if (combat.allShock) {
+        shock.add(
+          this.#resolveCombatFormula(combat.allShock, rollData),
+          game.i18n.localize("WWN.Effects.ShockAll"),
+        );
+      }
       if (modeShock) {
-        shock.add(modeShock, game.i18n.localize(isMelee ? "WWN.Effects.ShockMelee" : "WWN.Effects.ShockRanged"));
+        shock.add(
+          this.#resolveCombatFormula(modeShock, rollData),
+          game.i18n.localize(applyMeleeCombatAe ? "WWN.Effects.ShockMelee" : "WWN.Effects.ShockRanged"),
+        );
+      }
+    } else if (unarmedMeleeShockFromAe(weapon, attackKind, combat)) {
+      shock = new RollParts(rollData).add(
+        this.#resolveCombatFormula(combat.unarmedShock, rollData),
+        game.i18n.localize("WWN.Effects.ShockUnarmed"),
+      );
+      if (combat.allShock) {
+        shock.add(
+          this.#resolveCombatFormula(combat.allShock, rollData),
+          game.i18n.localize("WWN.Effects.ShockAll"),
+        );
       }
     }
 
@@ -384,10 +458,11 @@ export class WwnDice {
     }
     attackKind = options.attackKind;
 
-    if (options.charge) await actor.applyChargeEffect();
-
-    // Ammo / charges consumption
+    // Ammo / charges / NPC attack counter — only after dialog succeeds
     if (!(await spendAttackAmmo(weapon, { burst: options.burst }))) return;
+    if (tracksWeaponCounter(actor)) await spendWeaponCounter(weapon);
+    // Charge AE only after spend succeeds so empty mag does not leave a stuck effect
+    if (options.charge) await actor.applyChargeEffect();
 
     const rollData = actor.getRollData();
     const { attack, damage, shock } = this.assembleAttack(actor, weapon, options);
@@ -395,105 +470,151 @@ export class WwnDice {
     const attackRoll = await new WwnAttackRoll(attack.formula(), rollData, { kind: "attack" }).evaluate();
     const damageRoll = await new WwnDamageRoll(damage.formula(), rollData, { kind: "damage" }).evaluate();
     const rolls = [attackRoll, damageRoll];
+    const rollMeta = [
+      { label: game.i18n.localize("WWN.Roll.Attack"), breakdown: attack.breakdown() },
+      { label: game.i18n.localize("WWN.Roll.Damage"), breakdown: damage.breakdown() },
+    ];
 
-    let shockTotal = null;
-    let shockLabelAc = weapon.system.shockAcValue ?? weapon.system.shock?.ac;
-    let shockTargetAc = null;
-    if (shock) {
-      const target = game.user.targets.first() ?? null;
-      let shouldRollShock = true;
-      if (target?.actor) {
-        const { applies, effectiveTargetAc, threshold } = this.shockAppliesOnMiss(
-          actor,
-          target.actor,
-          weapon,
-          attackKind
-        );
-        shockLabelAc = threshold;
-        shockTargetAc = effectiveTargetAc;
-        shouldRollShock = applies;
-      }
-      if (shouldRollShock) {
-        const shockRoll = await new WwnDamageRoll(shock.formula(), rollData, { kind: "damage" }).evaluate();
-        shockTotal = shockRoll.total;
-        rolls.push(shockRoll);
-      }
-    }
-
-    // Target comparison (melee/ranged AC per setting)
-    const separateRanged = game.settings.get("wwn", "separateRangedAC");
-    const target = game.user.targets.first() ?? null;
+    const { target, untargeted } = resolveChatAttackTarget(game.user.targets);
     let badge = null;
     let targetName = null;
     let hit = true;
     let blockedByTl = false;
+    let hitReason = "noTarget";
+    let ignored = [];
+    let targetAc = null;
+    let acKind = "melee";
+    let shockTotal = null;
+    let shockLabelAc = weapon.system.shockAcValue ?? weapon.system.shock?.ac;
+    let shockAppliesOnMiss = false;
+    let shockSuppressedReason = null;
+    const extraRollRows = [];
+
     if (target?.actor) {
       targetName = target.name;
-      const { blocked } = resolveWeaponTlGate(actor, target.actor, weapon, attackKind);
-      if (blocked) {
-        blockedByTl = true;
-        hit = false;
-        badge = {
-          label: game.i18n.localize("WWN.Roll.Miss"),
-          type: "miss",
-        };
-      } else {
-        const tc = target.actor.system.combat;
-        const meleeAc = tc?.ac?.melee?.value;
-        const rangedAc = tc?.ac?.ranged?.value;
-        if (Number.isFinite(meleeAc) || Number.isFinite(rangedAc)) {
-          const targetAC =
-            attackKind === "ranged" && separateRanged
-              ? (Number.isFinite(rangedAc) ? rangedAc : meleeAc)
-              : (Number.isFinite(meleeAc) ? meleeAc : rangedAc);
-          hit = attackRoll.total >= targetAC;
-          badge = {
-            label: game.i18n.localize(hit ? "WWN.Roll.Hit" : "WWN.Roll.Miss"),
-            type: hit ? "hit" : "miss",
-          };
-        }
-      }
+      const gate = resolveWeaponTlGate(actor, target.actor, weapon, attackKind);
+      blockedByTl = gate.blocked;
+
+      const separateRanged = game.settings.get("wwn", "separateRangedAC");
+      const acResult = resolveTargetAcForAttack(actor, target.actor, weapon, attackKind, { separateRanged });
+      ignored = acResult.ignored;
+      targetAc = acResult.ac;
+      acKind = acResult.acKind;
+
+      const naturalDie = naturalAttackDie(attackRoll);
+      const hitResult = resolveAttackHit({
+        attackTotal: attackRoll.total,
+        naturalDie,
+        targetAc,
+        blockedByTl,
+      });
+      hit = hitResult.hit;
+      hitReason = hitResult.reason;
 
       // Savage Fray L2: after first melee hit this round, other assailants auto-miss
       if (
         attackKind === "melee" &&
         !blockedByTl &&
+        hit &&
         isTruthyAeFlag(target.actor.system.combat?.missAfterFirstMeleeHit)
       ) {
         const combat = game.combat;
-        const defenderC = combat?.getCombatantByActor?.(target.actor.id)
+        const defenderC = combat?.getCombatantsByActor?.(target.actor.id)?.[0]
           ?? combat?.combatants?.find((c) => c.actorId === target.actor.id);
         const stored = defenderC?.getFlag?.("wwn", "meleeHitThisRound");
         if (shouldMissAfterFirstMeleeHit(stored, actor.id, combat?.round)) {
           hit = false;
-          badge = {
-            label: game.i18n.localize("WWN.Roll.Miss"),
-            type: "miss",
-          };
+          hitReason = "miss";
         }
       }
+
+      badge = {
+        label: game.i18n.localize(hit ? "WWN.Roll.Hit" : "WWN.Roll.Miss"),
+        type: hit ? "hit" : "miss",
+      };
+      rollMeta[0].detail = formatAttackAcDetail(targetAc, { separateRanged, acKind });
     }
 
-    // Trauma (on hit, when enabled)
+    // Shock: roll when weapon has shock and not TL-blocked (needed for hit floor + miss apply)
+    if (shock && !blockedByTl) {
+      if (target?.actor) {
+        const shockCheck = this.shockAppliesOnMiss(actor, target.actor, weapon, attackKind, {
+          // Prefer attack-resolved AC (armor ignore) when available; fall back inside helper.
+          effectiveTargetAc: Number.isFinite(targetAc) ? targetAc : null,
+        });
+        shockLabelAc = shockCheck.threshold;
+        shockAppliesOnMiss = shockCheck.applies;
+        if (isShockImmuneTarget(target.actor)) {
+          shockSuppressedReason = "immune";
+        } else if (!shockCheck.applies && !hit) {
+          shockSuppressedReason = "ac";
+        }
+      } else {
+        shockAppliesOnMiss = true;
+      }
+
+      const compareAcs = untargeted || !target?.actor
+        ? []
+        : [effectiveShockCompareAc(actor, target.actor, targetAc)];
+      const showShockRow = shouldShowShockRow(shockLabelAc, compareAcs);
+      const canUseShock = !isShockImmuneTarget(target?.actor);
+      if (canUseShock && (hit || shockAppliesOnMiss || !target?.actor || showShockRow)) {
+        const shockRoll = await new WwnDamageRoll(shock.formula(), rollData, { kind: "damage" }).evaluate();
+        shockTotal = shockRoll.total;
+        if (hit || showShockRow) {
+          rolls.push(shockRoll);
+          rollMeta.push({
+            label: game.i18n.localize("WWN.Roll.ShockBase"),
+            detail: formatShockAcDetail(shockLabelAc),
+            breakdown: shock.breakdown(),
+          });
+        }
+      }
+      if (shouldEmitNoShockPlaceholder({
+        hit,
+        showShockRow,
+        canUseShock,
+        hasCompareAcs: compareAcs.length > 0,
+      })) {
+        extraRollRows.push(buildNoShockRollRow(shockLabelAc));
+      }
+    } else if (shock && blockedByTl) {
+      shockSuppressedReason = "tl";
+    }
+
+    // Trauma die (rating multiply applied after Godbound + Shock floor below)
     const useTrauma = game.settings.get("wwn", "useTrauma");
     let trauma = null;
-    if (useTrauma && weapon.system.trauma?.die && hit && target?.actor) {
+    if (useTrauma && weapon.system.trauma?.die && hit && !blockedByTl) {
+      const rating = weapon.system.traumaRatingValue ?? weapon.system.trauma?.rating ?? 2;
       const dieMod = Number(actor.system.trauma?.dieMod) || 0;
       const traumaFormula = traumaDieFormula(weapon.system.trauma.die, dieMod);
-      const traumaRoll = await new WwnRoll(traumaFormula, rollData, { kind: "formula" }).evaluate();
-      rolls.push(traumaRoll);
-      const traumaTarget = target.actor.system.trauma?.value ?? 6;
-      const traumatic = traumaRoll.total >= traumaTarget;
-      trauma = {
-        die: traumaFormula,
-        result: traumaRoll.total,
-        target: traumaTarget,
-        rating: weapon.system.traumaRatingValue ?? weapon.system.trauma?.rating ?? 2,
-        traumatic,
-        multiplied: traumatic
-          ? damageRoll.total * (weapon.system.traumaRatingValue ?? weapon.system.trauma?.rating ?? 2)
-          : null,
-      };
+      let traumaTarget = null;
+      let traumatic = false;
+      let skipTrauma = false;
+      if (target?.actor) {
+        const traumaGate = resolvePowerArmorTraumaGate(target.actor, weapon);
+        if (traumaGate.blocked) skipTrauma = true;
+        else traumaTarget = traumaGate.traumaTarget;
+      }
+      if (!skipTrauma) {
+        const traumaRoll = await new WwnRoll(traumaFormula, rollData, { kind: "formula" }).evaluate();
+        if (traumaTarget != null) traumatic = traumaRoll.total >= traumaTarget;
+        rolls.push(traumaRoll);
+        rollMeta.push({
+          label: game.i18n.localize("WWN.Roll.Trauma"),
+          detail: formatTraumaDetail(traumaTarget, rating),
+          breakdown: traumaFormula,
+        });
+        trauma = {
+          die: traumaFormula,
+          result: traumaRoll.total,
+          target: traumaTarget,
+          rating,
+          traumatic,
+          multiplied: null,
+        };
+      }
     }
 
     // Godbound conversion (damage rolls only)
@@ -506,60 +627,85 @@ export class WwnDice {
       damageValue = conversion.total;
     }
 
-    // Apply rows for the card
-    const applyRows = [];
-    if (hit) {
-      applyRows.push({
-        id: "damage",
-        label: game.i18n.localize("WWN.Roll.Damage"),
-        value: damageValue,
-        altValue: straightValue,
-        altLabel: straightValue !== null ? game.i18n.format("WWN.Roll.Straight", { value: straightValue }) : null,
-      });
-    } else if (isPc(actor) && !blockedByTl) {
+    // Shock-immune targets: do not floor hit damage to Shock
+    const shockForFloor = isShockImmuneTarget(target?.actor) ? null : shockTotal;
+    const floorInfo = applyShockFloor(damageValue, hit ? shockForFloor : null);
+    // Godbound straight apply must use the same Shock floor as converted damage.
+    if (straightValue != null && hit) {
+      straightValue = applyShockFloor(straightValue, shockForFloor).value;
+    }
+    if (trauma?.traumatic) {
+      trauma.multiplied = traumaticDamage(floorInfo.value, trauma.rating);
+    }
+
+    let missDamageValue = null;
+    if (!hit && isPc(actor) && !blockedByTl) {
       const missFormula = this.#focusMissDamageFormula(actor, weapon, attackKind);
       if (missFormula) {
         const missRoll = await new WwnDamageRoll(missFormula, rollData, { kind: "damage" }).evaluate();
         rolls.push(missRoll);
-        applyRows.push({
-          id: "miss-damage",
+        rollMeta.push({
           label: game.i18n.localize("WWN.Roll.MissDamage"),
-          value: missRoll.total,
         });
+        missDamageValue = missRoll.total;
       }
     }
-    if (shockTotal !== null && !blockedByTl) {
-      const shockLabel = shockTargetAc !== null
-        ? game.i18n.format("WWN.Roll.ShockVsTarget", {
-          value: shockTotal,
-          threshold: shockLabelAc,
-          targetAc: shockTargetAc,
-        })
-        : game.i18n.format("WWN.Roll.ShockVs", {
-          value: shockTotal,
-          ac: shockLabelAc,
-        });
-      applyRows.push({
-        id: "shock",
-        label: shockLabel,
-        value: shockTotal,
-      });
-    }
-    if (trauma?.traumatic) {
-      applyRows.push({
-        id: "trauma",
-        label: game.i18n.format("WWN.Roll.TraumaDamage", { rating: trauma.rating }),
-        value: trauma.multiplied,
-      });
-    }
+
+    const applyRows = buildAttackApplyRows({
+      hit,
+      untargeted,
+      blockedByTl,
+      damageValue: floorInfo.value,
+      damageFloored: floorInfo.floored,
+      straightValue,
+      shockTotal: shockForFloor,
+      shockAppliesOnMiss,
+      shockLabelAc,
+      trauma,
+      missDamageValue,
+      labels: {
+        damage: game.i18n.localize("WWN.Roll.Damage"),
+        damageFloored: game.i18n.localize("WWN.Roll.DamageFloored"),
+        missDamage: game.i18n.localize("WWN.Roll.MissDamage"),
+        straight: (value) => game.i18n.format("WWN.Roll.Straight", { value }),
+        shock: game.i18n.localize("WWN.Roll.ShockBase"),
+        shockSuffix: (ac) => game.i18n.format("WWN.Roll.ShockApplySuffix", { ac }),
+        trauma: (rating) => game.i18n.format("WWN.Roll.TraumaDamage", { rating }),
+      },
+    });
+
+    const notices = buildAttackNotices({
+      blockedByTl,
+      hitReason,
+      ignored,
+      shockSuppressedReason: (!hit && shockTotal == null) ? shockSuppressedReason : (shockSuppressedReason === "tl" ? "tl" : null),
+      shockFloored: hit && floorInfo.floored,
+    }, (key, data) => (data ? game.i18n.format(key, data) : game.i18n.localize(key)));
 
     // Savage Fray / attack tracking (active combat only)
     if (target?.actor && game.combat) {
       await this.#recordCombatAttackFlags(actor, target.actor, attackKind, hit);
     }
 
+    // Power-armor automatic reactions (best-effort; sheet Trigger remains available).
+    if (target?.actor?.type === "powerArmor" && !blockedByTl) {
+      try {
+        const { onSuitAttacked } = await import("../helpers/power-armor-effects.mjs");
+        await onSuitAttacked(target.actor, {
+          unarmed: isUnarmedWeapon(weapon),
+          ballistic: attackKind === "ranged" && (!!weapon.system?.firearm || Number(weapon.system?.tl) >= 4),
+          distanceM: null,
+        });
+      } catch (err) {
+        console.warn("WWN | Power armor onSuitAttacked failed", err);
+      }
+    }
+
     return createRollMessage({
       rolls,
+      rollMeta,
+      extraRollRows,
+      description: await enrichItemDescription(weapon),
       kind: "attack",
       actor,
       img: weapon.img,
@@ -568,25 +714,55 @@ export class WwnDice {
       badge,
       bodyTemplate: "systems/wwn/templates/chat/attack-card.hbs",
       context: {
-        attackBreakdown: attack.breakdown(),
-        damageBreakdown: damage.breakdown(),
         applyRows,
-        trauma,
+        notices,
         save: weapon.system.save || null,
         hit,
+        outcome: untargeted ? null : {
+          type: trauma?.traumatic ? "trauma" : (hit ? "hit" : "miss"),
+          label: game.i18n.localize(
+            trauma?.traumatic ? "WWN.Roll.TraumaticHitHeader"
+              : hit ? "WWN.Roll.HitHeader"
+                : "WWN.Roll.MissHeader",
+          ),
+        },
       },
       flags: { applyRows, save: weapon.system.save || null },
     });
   }
 
   /* -------------------------------------------- */
-  /*  Standalone damage                           */
+  /*  Power damage / healing                      */
   /* -------------------------------------------- */
 
-  static async rollDamage(actor, formula, { title, img, defaultHealing = false } = {}) {
-    const npcBonus = WwnDice.#npcDamageBonus(actor);
-    const rollFormula = npcBonus ? `(${formula}) + ${npcBonus}` : formula;
-    const roll = await new WwnDamageRoll(rollFormula, actor.getRollData(), { kind: "damage" }).evaluate();
+  /**
+   * Roll a power's damage/healing formula (Godbound-eligible). Built with
+   * {@link RollParts} — same breakdown mechanism as weapon damage — so the
+   * existing `system.combat.allDamage` Active Effect target (already
+   * consumed by weapon damage in {@link WwnDice.assembleAttack}) and the NPC
+   * flat damage bonus show up in the chat card's roll breakdown tooltip
+   * instead of vanishing into a flat formula string. No new AE targets.
+   * @param {Actor} actor
+   * @param {Item} power
+   */
+  static async rollPowerDamage(actor, power) {
+    const formula = power.system.damageRoll;
+    if (!formula?.trim()) return;
+    const healing = !!power.system.healing;
+    const rollData = actor.getRollData();
+    const combat = actor.system.combat ?? {};
+
+    const parts = new RollParts(rollData).add(formula, power.name);
+    const npcBonus = this.#npcDamageBonus(actor);
+    if (npcBonus) parts.add(npcBonus, game.i18n.localize("WWN.Npc.DamageBonus"));
+    if (combat.allDamage) {
+      parts.add(
+        this.#resolveCombatFormula(combat.allDamage, rollData),
+        game.i18n.localize("WWN.Effects.DamageAll"),
+      );
+    }
+
+    const roll = await new WwnDamageRoll(parts.formula(), rollData, { kind: "damage" }).evaluate();
     const godbound = game.settings.get("wwn", "godboundDamage");
     let value = roll.total;
     let altValue = null;
@@ -596,11 +772,15 @@ export class WwnDice {
     }
     return createRollMessage({
       rolls: [roll],
+      rollMeta: [{
+        label: game.i18n.localize(healing ? "WWN.Roll.Healing" : "WWN.Roll.Damage"),
+        breakdown: parts.breakdown(),
+      }],
       kind: "damage",
       actor,
-      img,
-      title: title ?? game.i18n.localize("WWN.Roll.Damage"),
-      defaultHealing,
+      img: power.img,
+      title: game.i18n.format(healing ? "WWN.Power.HealingTitle" : "WWN.Power.DamageTitle", { name: power.name }),
+      defaultHealing: healing,
       bodyTemplate: "systems/wwn/templates/chat/attack-card.hbs",
       context: {
         applyRows: [{
@@ -611,7 +791,7 @@ export class WwnDice {
           altLabel: altValue !== null ? game.i18n.format("WWN.Roll.Straight", { value: altValue }) : null,
         }],
         hit: true,
-        defaultHealing,
+        defaultHealing: healing,
       },
       flags: {
         applyRows: [{ id: "damage", value, altValue }],
@@ -637,7 +817,12 @@ export class WwnDice {
   }
 
   /**
-   * Power activation roll with optional above/below target comparison.
+   * Power activation roll with optional above/below target comparison. Built
+   * with {@link RollParts} — same breakdown mechanism as weapon rolls — so
+   * the tooltip shows the power's own formula clearly labeled. Activation
+   * rolls are generic checks (not necessarily attacks), so unlike weapon
+   * attacks and power damage/healing this does not fold in
+   * `system.combat.allAttack`.
    * @param {Actor} actor
    * @param {Item} power
    */
@@ -646,7 +831,10 @@ export class WwnDice {
     const formula = activation?.roll;
     if (!formula?.trim()) return;
 
-    const roll = await new WwnRoll(formula, actor.getRollData(), { kind: "formula" }).evaluate();
+    const rollData = actor.getRollData();
+    const parts = new RollParts(rollData).add(formula, power.name);
+
+    const roll = await new WwnRoll(parts.formula(), rollData, { kind: "formula" }).evaluate();
     const target = Number(activation.rollTarget) || 0;
     const rollType = activation.rollType ?? "result";
     let badge = null;
@@ -671,6 +859,10 @@ export class WwnDice {
       badge,
       bodyTemplate: "systems/wwn/templates/chat/simple-roll.hbs",
       context: {},
+      rollMeta: [{
+        label: game.i18n.localize("WWN.Roll.Formula"),
+        breakdown: parts.breakdown(),
+      }],
     });
   }
 
@@ -750,7 +942,7 @@ export class WwnDice {
     });
     if (!prompt) return;
 
-    const parts = new RollParts().add("2d6", game.i18n.localize("WWN.Roll.SkillDice"));
+    const parts = new RollParts().add(`${BASE_SKILL_DICE_COUNT}d6`, game.i18n.localize("WWN.Roll.SkillDice"));
     parts.add(skill, game.i18n.localize("WWN.Roll.NpcSkill"));
     parts.add(prompt.modifier, game.i18n.localize("WWN.Roll.Situational"));
 
@@ -762,7 +954,10 @@ export class WwnDice {
       actor,
       title: game.i18n.localize("WWN.Roll.NpcSkillTitle"),
       bodyTemplate: "systems/wwn/templates/chat/simple-roll.hbs",
-      context: { breakdown: parts.breakdown() },
+      rollMeta: [{
+        label: game.i18n.localize("WWN.Roll.Formula"),
+        breakdown: parts.breakdown(),
+      }],
     });
   }
 

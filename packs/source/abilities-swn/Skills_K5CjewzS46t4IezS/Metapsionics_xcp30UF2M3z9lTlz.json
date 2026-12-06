@@ -8,9 +8,7 @@
     "description": "Master powers that nullify, boost, and shape the use of other psychic abilities.",
     "ownedLevel": -1,
     "score": "int",
-    "skillDice": "2d6",
-    "secondary": true,
-    "slug": "metapsionics"
+    "secondary": true
   },
   "_stats": {
     "systemId": "wwn",

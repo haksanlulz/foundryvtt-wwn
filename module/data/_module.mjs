@@ -3,8 +3,11 @@ export { default as WwnNpc } from "./actor/npc.mjs";
 export { default as WwnFaction } from "./actor/faction.mjs";
 export { default as WwnStarship } from "./actor/starship.mjs";
 export { default as WwnPowerArmor } from "./actor/power-armor.mjs";
+export { default as WwnProject } from "./actor/project.mjs";
+export { default as WwnParty } from "./actor/party.mjs";
 
 export { default as WwnGear } from "./item/gear.mjs";
+export { default as WwnAmmo } from "./item/ammo.mjs";
 export { default as WwnWeapon } from "./item/weapon.mjs";
 export { default as WwnArmor } from "./item/armor.mjs";
 export { default as WwnSkill } from "./item/skill.mjs";
@@ -18,3 +21,4 @@ export { default as WwnShipWeapon } from "./item/ship-weapon.mjs";
 export { default as WwnShipDefense } from "./item/ship-defense.mjs";
 export { default as WwnArmorFitting } from "./item/armor-fitting.mjs";
 export { default as WwnBackground } from "./item/background.mjs";
+export { default as WwnContribution } from "./item/contribution.mjs";

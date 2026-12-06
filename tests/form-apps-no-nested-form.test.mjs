@@ -57,8 +57,6 @@ function formAppTemplates() {
  * touched and delete its line here. Do not add to this list to make a red suite green.
  */
 const KNOWN_LATENT = new Set([
-  "templates/apps/party-sheet.html",
-  "templates/apps/party-select.html",
 ]);
 
 const VOID_TAGS = new Set([

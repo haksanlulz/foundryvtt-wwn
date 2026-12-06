@@ -68,11 +68,11 @@ export class WwnItemSheet extends HandlebarsApplicationMixin(ItemSheetV2) {
   static TABS = {
     primary: {
       tabs: [
-        { id: "info", label: "WWN.category.attributes" },
         { id: "description", label: "WWN.Tabs.Description" },
+        { id: "info", label: "WWN.category.attributes" },
         { id: "effects", label: "WWN.Tabs.Effects" },
       ],
-      initial: "info",
+      initial: "description",
     },
   };
 
@@ -91,6 +91,7 @@ export class WwnItemSheet extends HandlebarsApplicationMixin(ItemSheetV2) {
     const type = this.document.type;
     const byType = {
       item: "item",
+      ammo: "ammo",
       weapon: "weapon",
       armor: "armor",
       skill: "skill",
@@ -230,13 +231,13 @@ export class WwnItemSheet extends HandlebarsApplicationMixin(ItemSheetV2) {
     }
     const choices = { "": "" };
     for (const gear of actor.items) {
-      if (gear.type !== "item") continue;
+      if (gear.type !== "ammo") continue;
       choices[gear.id] = gear.name;
     }
     context.ammoChoices = choices;
   }
 
-  /** Primary skill slugs/names from the configured skill pack. */
+  /** Primary skill names from the configured skill pack. */
   #prepareFocusContext(context) {
     context.skillBonusChoices = { ...(CONFIG.WWN.skillSetCache?.labels ?? {}) };
   }

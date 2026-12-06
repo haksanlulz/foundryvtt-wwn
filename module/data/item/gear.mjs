@@ -4,7 +4,7 @@ import { PhysicalDataMixin } from "../mixins/physical.mjs";
 const fields = foundry.data.fields;
 
 /**
- * Generic gear (item type "item"): ported from WWN `item`.
+ * Generic gear (item type "item").
  */
 export default class WwnGear extends PhysicalDataMixin(WwnItemBase) {
   static defineSchema() {
@@ -12,7 +12,6 @@ export default class WwnGear extends PhysicalDataMixin(WwnItemBase) {
     const schema = super.defineSchema();
 
     schema.treasure = new fields.BooleanField({ initial: false });
-    schema.personal = new fields.BooleanField({ initial: false });
     schema.charges = new fields.SchemaField({
       value: new fields.NumberField({ ...requiredInteger, initial: 0 }),
       max: new fields.NumberField({ ...requiredInteger, initial: 0 }),

@@ -96,6 +96,22 @@ describe("classEdgeGrantsFingerprint", () => {
     assert.equal(a, b);
   });
 
+  it("changes when bonusSkills are added", () => {
+    const empty = classEdgeGrantsFingerprint({
+      attackProgression: "mage",
+      bonusSkills: [],
+      bonusSkillsPick: 0,
+      bonusSkillsMode: "",
+    });
+    const magic = classEdgeGrantsFingerprint({
+      attackProgression: "mage",
+      bonusSkills: ["magic"],
+      bonusSkillsPick: 1,
+      bonusSkillsMode: "",
+    });
+    assert.notEqual(empty, magic);
+  });
+
   it("changes when formula changes", () => {
     const a = classEdgeGrantsFingerprint({
       attackProgression: "none",
@@ -208,10 +224,12 @@ describe("extractPreservedFields / buildReplacementData", () => {
         internalResource: { value: 1, max: 2 },
         bonusDice: 1,
       },
+      flags: { wwn: { bonusSkillsGranted: ["notice"] } },
     };
     const preserved = extractPreservedFields(owned);
     assert.equal(preserved.ownedLevel, 2);
     assert.deepEqual(preserved.bonusSkillsChosen, ["notice"]);
+    assert.deepEqual(preserved.bonusSkillsGranted, ["notice"]);
 
     const pack = {
       _id: "packid",
@@ -232,6 +250,11 @@ describe("extractPreservedFields / buildReplacementData", () => {
     assert.deepEqual(created.system.bonusSkillsChosen, ["notice"]);
     assert.equal(created.system.description, "New text");
     assert.equal(created.effects[0]._id, undefined);
+    assert.deepEqual(
+      created.flags?.wwn?.bonusSkillsGranted,
+      ["notice"],
+      "grant history must survive a compendium swap, or the replacement item re-grants on its next edit",
+    );
   });
 
   it("preserves classEdge poolGrant.value only", () => {
@@ -258,7 +281,7 @@ describe("extractPreservedFields / buildReplacementData", () => {
     assert.equal(created.system.poolGrant.formula, "1+@level");
   });
 
-  it("preserves power spend and technique level", () => {
+  it("preserves power spend, installation, and technique level", () => {
     const owned = {
       type: "power",
       name: "Psychic Succor",
@@ -267,6 +290,7 @@ describe("extractPreservedFields / buildReplacementData", () => {
         poolCommitted: { none: 0, active: 0, scene: 0, day: 1 },
         prepared: false,
         isActive: true,
+        installed: true,
         internalResource: { value: 2, max: 3 },
         level: 2,
       },
@@ -290,6 +314,7 @@ describe("extractPreservedFields / buildReplacementData", () => {
     const created = buildReplacementData(pack, preserved);
     assert.equal(created.system.poolCommitted.day, 1);
     assert.equal(created.system.isActive, true);
+    assert.equal(created.system.installed, true);
     assert.equal(created.system.level, 2);
     assert.equal(created.system.damageRoll, "1d6+1");
     assert.equal(created.system.healing, true);
