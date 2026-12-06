@@ -5,9 +5,10 @@ const fields = foundry.data.fields;
 /**
  * Background: the WWN Deluxe chargen backgrounds (pp. 11-17).
  *
- * A background is a data carrier, not an ongoing effect — once chargen resolves it, the
- * skills it granted live on the character and the background item is only a record of
- * where they came from. So there are no Active Effects here and nothing derives from it.
+ * A background is a data carrier, not an ongoing effect: there are no Active Effects here
+ * and nothing derives from it. Nothing in the system grants its skills yet. The player
+ * adds the free skill and the quick, Growth or Learning picks to the character by hand;
+ * the item records which background they came from.
  *
  * Growth and Learning are stored as flat ordered arrays, index 0 = roll 1. They are NOT
  * deduplicated: the printed tables repeat entries on purpose (Artisan rolls Craft on both
