@@ -150,7 +150,11 @@
           "description"
         ]
       },
-      "background": {}
+      "background": {
+        "htmlFields": [
+          "description"
+        ]
+      }
     }
   },
   "primaryTokenAttribute": "hp",

@@ -39,6 +39,7 @@ const CREATABLE_ITEM_TYPES = new Set([
   "shipWeapon",
   "shipDefense",
   "armorFitting",
+  "background",
 ]);
 
 /** In-flight power-use locks (double-click / lag). */
@@ -138,6 +139,25 @@ export class WwnItem extends Item {
   }
 
   /** @inheritDoc */
+  async _preUpdate(changed, options, user) {
+    const allowed = await super._preUpdate(changed, options, user);
+    if (allowed === false) return false;
+    // A rename needs the old name to tell our own header write from text the player typed.
+    if (this.type === "background" && "name" in changed && changed.name !== this.name) {
+      options.wwnPreviousName ??= {};
+      options.wwnPreviousName[this.id] = this.name;
+    }
+    return allowed;
+  }
+
+  /** @inheritDoc */
+  _onUpdate(changed, options, userId) {
+    super._onUpdate(changed, options, userId);
+    const previousName = options.wwnPreviousName?.[this.id];
+    if (previousName !== undefined) this._syncBackgroundName("rename", userId, previousName);
+  }
+
+  /** @inheritDoc */
   _onDelete(options, userId) {
     super._onDelete(options, userId);
     this._syncBackgroundName("delete", userId);
@@ -147,13 +167,14 @@ export class WwnItem extends Item {
    * Keep the PC header's Background text in step with an owned background item.
    * Only the client that made the change writes, or every connected client would.
    */
-  _syncBackgroundName(action, userId) {
+  _syncBackgroundName(action, userId, previousName) {
     if (game.user.id !== userId) return;
     const actor = this.parent;
     if (actor?.documentName !== "Actor") return;
     const update = backgroundNameUpdate({
       itemType: this.type,
       itemName: this.name,
+      previousName,
       actorType: actor.type,
       current: actor.system?.details?.background ?? "",
       others: actor.items.filter((i) => i.type === "background" && i.id !== this.id).map((i) => i.name),

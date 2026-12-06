@@ -47,7 +47,7 @@ export const WWN_SETTING_MENUS = {
       },
       {
         legend: "WWN.Setting.Section.AttributesSaves",
-        settings: ["saveSet", "removeLevelSave"],
+        settings: ["attributeMethod", "saveSet", "removeLevelSave"],
       },
       {
         legend: "WWN.Setting.Section.Skills",
