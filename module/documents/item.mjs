@@ -18,6 +18,7 @@ import {
 import { AssetItemActions } from "../item/asset-actions.mjs";
 import { migrateItemData } from "../migration/transforms.mjs";
 import { rollShipWeapon } from "../helpers/starship-rolls.mjs";
+import { backgroundNameUpdate } from "../helpers/background-name.mjs";
 
 /**
  * WWN Item document: roll dispatch and power usage flow.
@@ -128,6 +129,37 @@ export class WwnItem extends Item {
       const icon = CONFIG.WWN.defaultIcons[this.type];
       if (icon) this.updateSource({ img: icon });
     }
+  }
+
+  /** @inheritDoc */
+  _onCreate(data, options, userId) {
+    super._onCreate(data, options, userId);
+    this._syncBackgroundName("create", userId);
+  }
+
+  /** @inheritDoc */
+  _onDelete(options, userId) {
+    super._onDelete(options, userId);
+    this._syncBackgroundName("delete", userId);
+  }
+
+  /**
+   * Keep the PC header's Background text in step with an owned background item.
+   * Only the client that made the change writes, or every connected client would.
+   */
+  _syncBackgroundName(action, userId) {
+    if (game.user.id !== userId) return;
+    const actor = this.parent;
+    if (actor?.documentName !== "Actor") return;
+    const update = backgroundNameUpdate({
+      itemType: this.type,
+      itemName: this.name,
+      actorType: actor.type,
+      current: actor.system?.details?.background ?? "",
+      others: actor.items.filter((i) => i.type === "background" && i.id !== this.id).map((i) => i.name),
+      action,
+    });
+    if (update) actor.update(update);
   }
 
   /* -------------------------------------------- */
