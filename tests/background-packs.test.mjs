@@ -45,7 +45,9 @@ describe("background pack", () => {
   it("uses the background type and valid 16-character ids", () => {
     for (const d of docs) {
       assert.equal(d.type, "background", `${d.name} has type ${d.type}`);
-      assert.equal(d._id.length, 16, `${d.name} id ${d._id}`);
+      // Foundry rejects anything but 16 ASCII letters and digits (isValidId); a length
+      // check alone passed ids padded with underscores, which fail to load.
+      assert.match(d._id, /^[A-Za-z0-9]{16}$/, `${d.name} id ${d._id}`);
       assert.equal(d._key, `!items!${d._id}`);
       assert.equal(d.folder, "wwnBgFolder00001");
     }
