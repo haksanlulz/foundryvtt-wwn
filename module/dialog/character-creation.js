@@ -119,7 +119,11 @@ export class WwnCharacterCreator extends HandlebarsApplicationMixin(ApplicationV
         label: game.i18n.localize(CONFIG.WWN.abilityAbbreviations[id]),
         value: scores[id] ?? 0,
         slot: st.slots[id] ?? 0,
-        options: chosen ?? [],
+        // The swapped row's own position reads 14: that is the score Save writes, and
+        // showing the discarded roll there made the dropdown disagree with the sheet.
+        options: (chosen ?? []).map((v, i) => (
+          st.swapKey === id && i === st.slots[id] ? scores[id] : v
+        )),
         swapped: st.swapKey === id,
       })),
       complete: validate(st).ok && Object.keys(scores).length === 6,
@@ -208,7 +212,10 @@ export class WwnCharacterCreator extends HandlebarsApplicationMixin(ApplicationV
     const rolls = [];
     const perScore = [];
     for (let i = 0; i < m.setCount * ABILITY_ORDER.length; i++) {
-      const roll = await new Roll(`${m.pool}d6`, this.actor.getRollData()).evaluate();
+      // Roll the method's own formula so the chat card's totals are the scores assigned
+      // (4d6dl1, not a bare 4d6). The dropped die stays in the results; scoreFromDice
+      // keeps the highest m.keep of them, so the two agree.
+      const roll = await new Roll(m.formula, this.actor.getRollData()).evaluate();
       rolls.push(roll);
       perScore.push(roll.dice[0].results.map((r) => r.result));
     }
@@ -222,7 +229,12 @@ export class WwnCharacterCreator extends HandlebarsApplicationMixin(ApplicationV
       bodyTemplate: "systems/wwn/templates/chat/simple-roll.hbs",
       context: {},
     });
-    this.#apply({ ok: true, state: recordSets(st, buildSets(st.method, perScore)) });
+    // The rolls await; the player can change method meanwhile. Installing these sets
+    // then would silently revert the method, so a roll for a method no longer selected
+    // is dropped. Anything else changed meanwhile (the GM override) is kept.
+    if (this.chargen.method !== st.method) return this.#refuse("WWN.chargen.error.staleRoll");
+    this.#apply({ ok: true, state: recordSets(this.chargen, buildSets(st.method, perScore)) });
+    return undefined;
   }
 
   static #onChooseSet(event, target) {
@@ -237,8 +249,13 @@ export class WwnCharacterCreator extends HandlebarsApplicationMixin(ApplicationV
   static #onSwapFourteen(event, target) {
     const key = target.closest("[data-ability]")?.dataset.ability;
     if (!key) return undefined;
-    this.preSwap[key] = finalScores(this.chargen)[key];
-    return this.#apply(applyFourteenSwap(this.chargen, key));
+    const before = finalScores(this.chargen)[key];
+    const res = applyFourteenSwap(this.chargen, key);
+    // Record the value to restore only for a swap that actually happened. Writing it
+    // first let a refused repeat click store 14 as the "original", so Undo kept the 14
+    // and a second ability could then take another.
+    if (res.ok && this.chargen.swapKey !== key) this.preSwap[key] = before;
+    return this.#apply(res);
   }
 
   static #onClearSwap() {
