@@ -45,7 +45,7 @@
       "roll": "",
       "rollType": "result",
       "rollTarget": 0,
-      "save": "Evasion",
+      "save": "evasion",
       "range": "30m",
       "duration": "Main Action"
     },

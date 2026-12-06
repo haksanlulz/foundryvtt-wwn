@@ -6,7 +6,7 @@
   "img": "systems/wwn/assets/icons/items/origin-focus.png",
   "effects": [
     {
-      "_id": "gyreL2Int00000001",
+      "_id": "gyreL2Int0000001",
       "type": "base",
       "name": "Elf, Gyre L2 (Intelligence +1)",
       "img": "systems/wwn/assets/icons/items/origin-focus.png",
@@ -18,10 +18,10 @@
         ]
       },
       "flags": { "wwn": { "skipFocusLevelSync": true } },
-      "_key": "!items.effects!Y2HQ9vZ2CKyvZQmv.gyreL2Int00000001"
+      "_key": "!items.effects!Y2HQ9vZ2CKyvZQmv.gyreL2Int0000001"
     },
     {
-      "_id": "gyreL2Wis00000001",
+      "_id": "gyreL2Wis0000001",
       "type": "base",
       "name": "Elf, Gyre L2 (Wisdom +1)",
       "img": "systems/wwn/assets/icons/items/origin-focus.png",
@@ -33,10 +33,10 @@
         ]
       },
       "flags": { "wwn": { "skipFocusLevelSync": true } },
-      "_key": "!items.effects!Y2HQ9vZ2CKyvZQmv.gyreL2Wis00000001"
+      "_key": "!items.effects!Y2HQ9vZ2CKyvZQmv.gyreL2Wis0000001"
     },
     {
-      "_id": "gyreL2Cha00000001",
+      "_id": "gyreL2Cha0000001",
       "type": "base",
       "name": "Elf, Gyre L2 (Charisma +1)",
       "img": "systems/wwn/assets/icons/items/origin-focus.png",
@@ -48,7 +48,7 @@
         ]
       },
       "flags": { "wwn": { "skipFocusLevelSync": true } },
-      "_key": "!items.effects!Y2HQ9vZ2CKyvZQmv.gyreL2Cha00000001"
+      "_key": "!items.effects!Y2HQ9vZ2CKyvZQmv.gyreL2Cha0000001"
     }
   ],
   "system": {

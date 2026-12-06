@@ -45,7 +45,7 @@
       "roll": "",
       "rollType": "result",
       "rollTarget": 0,
-      "save": "Mental",
+      "save": "mental",
       "range": "10m",
       "duration": "scene"
     },

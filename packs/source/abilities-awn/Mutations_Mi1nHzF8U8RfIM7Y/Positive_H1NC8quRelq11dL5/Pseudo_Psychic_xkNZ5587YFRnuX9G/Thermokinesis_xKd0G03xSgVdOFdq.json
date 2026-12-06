@@ -45,7 +45,7 @@
       "roll": "",
       "rollType": "result",
       "rollTarget": 0,
-      "save": "Physical",
+      "save": "physical",
       "range": "30m",
       "duration": "Main Action"
     },

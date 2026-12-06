@@ -6,7 +6,7 @@
   "img": "systems/wwn/assets/icons/items/focus.png",
   "effects": [
     {
-      "_id": "wwnUnarmedL2miss01",
+      "_id": "wwnUnarmedL2Miss",
       "type": "base",
       "name": "Unarmed Combatant (Level 2)",
       "img": "systems/wwn/assets/icons/items/focus.png",
@@ -27,7 +27,7 @@
           "focusLevel": 2
         }
       },
-      "_key": "!items.effects!oJDlDgV1nwGa1fFh.wwnUnarmedL2miss01"
+      "_key": "!items.effects!oJDlDgV1nwGa1fFh.wwnUnarmedL2Miss"
     }
   ],
   "system": {
