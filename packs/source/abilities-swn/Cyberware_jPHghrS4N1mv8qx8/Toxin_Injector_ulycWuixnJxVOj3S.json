@@ -45,7 +45,7 @@
       "roll": "",
       "rollType": "result",
       "rollTarget": 0,
-      "save": "Physical (-2)",
+      "save": "physical",
       "range": "",
       "duration": "Instant action; automatic against a touched unsuspecting victim, otherwise requires a Punch attack roll against an unarmored, wary or combatant target"
     },

@@ -6,7 +6,7 @@
   "img": "systems/wwn/assets/icons/items/origin-focus.png",
   "effects": [
     {
-      "_id": "halfElfDexCon0001",
+      "_id": "halfElfDexCon001",
       "type": "base",
       "name": "Elf, Half-Elf (Dexterity +1 / Constitution −1)",
       "img": "systems/wwn/assets/icons/items/origin-focus.png",
@@ -19,7 +19,7 @@
         ]
       },
       "flags": { "wwn": { "skipFocusLevelSync": true } },
-      "_key": "!items.effects!g9pbBHAwLlmwwKTz.halfElfDexCon0001"
+      "_key": "!items.effects!g9pbBHAwLlmwwKTz.halfElfDexCon001"
     }
   ],
   "system": {
